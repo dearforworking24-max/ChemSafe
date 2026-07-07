@@ -21,16 +21,22 @@ export default function AdminLoginPage() {
 
     // จำลองการตรวจสอบการเข้าสู่ระบบ (Mock Auth)
     setTimeout(() => {
-    if (email === 'admin@chemsafe.com' && password === 'admin123') {
-      // บันทึกสถานะว่าเป็น admin
-      localStorage.setItem('chemSafeUser', JSON.stringify({ role: 'admin', email }));
-      window.location.href = '/admin'; // เด้งไปหน้า Dashboard ทันที
-    } else {
-      setError('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
-    }
-    setIsLoading(false);
-  }, 1000);
-};
+  if (email === 'admin@chemsafe.com' && password === 'admin123') {
+    // 👑 1. บันทึกสถานะว่าเป็น admin
+    localStorage.setItem('chemSafeUser', JSON.stringify({ role: 'admin', email }));
+    window.location.href = '/admin'; // เด้งไปหน้า Dashboard ทันที
+    
+  } else if (email === 'member@chemsafe.com' && password === 'member123') {
+    //  2. บันทึกสถานะว่าเป็น member (หรือ lab_user)
+    localStorage.setItem('chemSafeUser', JSON.stringify({ role: 'member', email }));
+    window.location.href = '/scanner'; // เด้งไปหน้าสแกนเบิกสารเคมีทันที
+    
+  } else {
+    //  3. กรณีอีเมลหรือรหัสผ่านไม่ถูกต้อง
+    setError('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+    setIsLoading(false); // ปิดสถานะกำลังโหลด เพื่อให้ผู้ใช้กดล็อกอินใหม่ได้
+  }
+}, 1000);
 
   return (
     <main className="min-h-screen bg-[#050505] flex items-center justify-center p-4 relative overflow-hidden">
@@ -122,4 +128,5 @@ export default function AdminLoginPage() {
       </div>
     </main>
   );
+}
 }
