@@ -4,43 +4,41 @@ import { useState } from 'react';
 import { Beaker, Eye, EyeOff, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 
-
 export default function AdminLoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  
-  // const router = useRouter();
 
   const handleLogin = (e: React.FormEvent) => {
-  e.preventDefault();
-  setError('');
-  setIsLoading(true);
+    e.preventDefault();
+    setError('');
+    setIsLoading(true);
 
     // จำลองการตรวจสอบการเข้าสู่ระบบ (Mock Auth)
     setTimeout(() => {
-  if (email === 'admin@chemsafe.com' && password === 'admin123') {
-    // 👑 1. บันทึกสถานะว่าเป็น admin
-    localStorage.setItem('chemSafeUser', JSON.stringify({ role: 'admin', email }));
-    window.location.href = '/admin'; // เด้งไปหน้า Dashboard ทันที
-    
-  } else if (email === 'member@chemsafe.com' && password === 'member123') {
-    //  2. บันทึกสถานะว่าเป็น member (หรือ lab_user)
-    localStorage.setItem('chemSafeUser', JSON.stringify({ role: 'member', email }));
-    window.location.href = '/scanner'; // เด้งไปหน้าสแกนเบิกสารเคมีทันที
-    
-  } else {
-    //  3. กรณีอีเมลหรือรหัสผ่านไม่ถูกต้อง
-    setError('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
-    setIsLoading(false); // ปิดสถานะกำลังโหลด เพื่อให้ผู้ใช้กดล็อกอินใหม่ได้
-  }
-}, 1000);
+      if (email === 'admin@chemsafe.com' && password === 'admin123') {
+        // 👑 1. บันทึกสถานะว่าเป็น admin
+        localStorage.setItem('chemSafeUser', JSON.stringify({ role: 'admin', email }));
+        window.location.href = '/admin'; // เด้งไปหน้า Dashboard ทันที
+        
+      } else if (email === 'member@chemsafe.com' && password === 'member123') {
+        // 👩‍🔬 2. บันทึกสถานะว่าเป็น member
+        localStorage.setItem('chemSafeUser', JSON.stringify({ role: 'member', email }));
+        window.location.href = '/scanner'; // เด้งไปหน้าสแกนเบิกสารเคมีทันที
+        
+      } else {
+        // ❌ 3. กรณีอีเมลหรือรหัสผ่านไม่ถูกต้อง
+        setError('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+        setIsLoading(false); // ปิดสถานะกำลังโหลด เพื่อให้ผู้ใช้กดล็อกอินใหม่ได้
+      }
+    }, 1000);
+  };
 
   return (
     <main className="min-h-screen bg-[#050505] flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Background Glow Effect เหมือนใน Mockup */}
+      {/* Background Glow Effect */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-green-900/10 blur-[120px] rounded-full pointer-events-none"></div>
 
       <div className="w-full max-w-md bg-[#0a0a0a] border border-slate-800 rounded-2xl p-8 relative z-10 shadow-2xl">
@@ -112,8 +110,8 @@ export default function AdminLoginPage() {
           <div className="grid grid-cols-2 gap-2 text-sm">
             <span className="text-slate-400">Admin:</span>
             <span className="text-slate-300 font-mono text-right">admin@chemsafe.com / admin123</span>
-            <span className="text-slate-400">Staff:</span>
-            <span className="text-slate-300 font-mono text-right">staff@chemsafe.com / staff123</span>
+            <span className="text-slate-400">Member:</span>
+            <span className="text-slate-300 font-mono text-right">member@chemsafe.com / member123</span>
           </div>
         </div>
 
@@ -128,5 +126,4 @@ export default function AdminLoginPage() {
       </div>
     </main>
   );
-}
 }
