@@ -29,8 +29,8 @@ export default function ScannerPage() {
     const userSession = localStorage.getItem('chemSafeUser');
     if (userSession) {
       const parsedSession = JSON.parse(userSession);
-      // อนุญาตเฉพาะ admin และ lab_user (ผู้ใช้งานในแล็บ)
-      if (parsedSession.role === 'admin' || parsedSession.role === 'lab_user') {
+      // 📌 แก้ตรงนี้: เปลี่ยน 'lab_user' เป็น 'member' ให้ตรงกับตอน Login
+      if (parsedSession.role === 'admin' || parsedSession.role === 'member') {
         setIsAuthorized(true);
         setUserRole(parsedSession.role);
       }
