@@ -3,6 +3,7 @@
 import { Suspense, useState } from 'react';
 import Sidebar from './Sidebar';
 import Header from './Header';
+import FirstLoginSetupModal from './FirstLoginSetupModal';
 import { usePathname } from 'next/navigation';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
@@ -32,6 +33,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </Suspense>
         </main>
       </div>
+
+      {/* Enforce password change & profile completion on first login with temporary password */}
+      <FirstLoginSetupModal />
     </div>
   );
 }

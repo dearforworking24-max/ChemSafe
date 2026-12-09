@@ -13,6 +13,7 @@ import {
 import Link from 'next/link'; 
 import UsageLogTable from '@/components/UsageLogTable';
 import MasterChemicalPickerModal from '@/components/MasterChemicalPickerModal';
+import LabMembersManager from '@/components/LabMembersManager';
 
 export default function AdminDashboard() {
   const router = useRouter();
@@ -31,7 +32,7 @@ export default function AdminDashboard() {
   const [isLoading, setIsLoading] = useState(true);
   
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<'inventory' | 'conflicts' | 'logs'>('inventory');
+  const [activeTab, setActiveTab] = useState<'inventory' | 'conflicts' | 'logs' | 'members'>('inventory');
 
   // Quick Stock Adjustment Modal (เติมของ / ลดของ - Staff Quick Action)
   const [isStockModalOpen, setIsStockModalOpen] = useState(false);
@@ -85,16 +86,16 @@ export default function AdminDashboard() {
     disposal_instructions: ''
   });
 
-  // Sync activeTab with URL ?tab=conflicts|logs query parameter from Sidebar
+  // Sync activeTab with URL ?tab=conflicts|logs|members query parameter from Sidebar
   useEffect(() => {
-    if (tabParam === 'conflicts' || tabParam === 'logs' || tabParam === 'inventory') {
+    if (tabParam === 'conflicts' || tabParam === 'logs' || tabParam === 'members' || tabParam === 'inventory') {
       setActiveTab(tabParam);
     } else {
       setActiveTab('inventory');
     }
   }, [tabParam]);
 
-  const handleSwitchTab = (tab: 'inventory' | 'conflicts' | 'logs') => {
+  const handleSwitchTab = (tab: 'inventory' | 'conflicts' | 'logs' | 'members') => {
     setActiveTab(tab);
     if (tab === 'inventory') {
       router.push('/admin');
@@ -611,7 +612,17 @@ export default function AdminDashboard() {
                 : 'bg-white dark:bg-[#11141c] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
             }`}
           >
-            <Users size={16} /> ประวัติ Audit Trail
+            <FileSpreadsheet size={16} /> ประวัติ Audit Trail
+          </button>
+          <button
+            onClick={() => handleSwitchTab('members')}
+            className={`px-5 py-2.5 rounded-xl text-xs md:text-sm font-bold transition-all flex items-center gap-2 cursor-pointer ${
+              activeTab === 'members' 
+                ? 'bg-teal-600 text-white shadow-sm' 
+                : 'bg-white dark:bg-[#11141c] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
+            }`}
+          >
+            <Users size={16} /> สมาชิกในแล็บ & ออกรหัส
           </button>
         </div>
 
@@ -1016,6 +1027,15 @@ export default function AdminDashboard() {
           <div>
             <UsageLogTable labId={activeLabId} />
           </div>
+        )}
+
+        {/* Tab 4: Lab Members & Account Provisioning */}
+        {activeTab === 'members' && (
+          <LabMembersManager
+            labId={activeLabId}
+            labName={activeLab?.name_th || ''}
+            labCode={activeLab?.lab_code || ''}
+          />
         )}
 
         {/* Modal: Add / Edit Chemical */}

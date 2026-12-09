@@ -1,11 +1,10 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { hybridDB } from '@/lib/supabase';
-import { ChemicalItem } from '@/lib/chemical-engine';
+import { hybridDB, getPublicReferenceChemicals } from '@/lib/supabase';
 import { Laboratory } from '@/lib/multi-lab-engine';
 import ChemicalCard from '@/components/ChemicalCard';
-import { Search, Loader2, Database, ChevronLeft, ChevronRight, Filter, Building, FileSpreadsheet } from 'lucide-react';
+import { Search, Loader2, Database, ChevronLeft, ChevronRight, Filter, Building, FileSpreadsheet, AlertTriangle } from 'lucide-react';
 import Link from 'next/link';
 
 export default function SearchPage() {
@@ -17,34 +16,70 @@ export default function SearchPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [userRole, setUserRole] = useState<string>('guest');
-  
+
   const [currentPage, setCurrentPage] = useState(0);
   const itemsPerPage = 6;
 
   useEffect(() => {
-    const userSession = localStorage.getItem('chemSafeUser');
-    if (userSession) {
+    async function initSearch() {
+      setIsLoading(true);
+      const userSession = localStorage.getItem('chemSafeUser');
+
+      // 1. Public Guest: strictly show lab-agnostic Standard Chemical Reference ONLY (no lab names, rooms, shelves, or stock)
+      if (!userSession) {
+        setIsLoggedIn(false);
+        setUserRole('guest');
+        setLabs([]);
+        setChemicals(getPublicReferenceChemicals());
+        setIsLoading(false);
+        return;
+      }
+
       try {
         const parsed = JSON.parse(userSession);
+        const role = parsed.role || 'student';
+        const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
         setIsLoggedIn(true);
-        setUserRole(parsed.role || 'guest');
-      } catch (e) {}
-    }
-    const activeLab = hybridDB.getActiveLabId();
-    if (activeLab) setSelectedLabId(activeLab);
-    loadChemicalsAndLabs();
-  }, []);
+        setUserRole(role);
 
-  const loadChemicalsAndLabs = async () => {
-    setIsLoading(true);
-    const [labsData, items] = await Promise.all([
-      hybridDB.getLabs(),
-      hybridDB.getChemicals()
-    ]);
-    setLabs(labsData);
-    setChemicals(items);
-    setIsLoading(false);
-  };
+        const [labsData, items] = await Promise.all([
+          hybridDB.getLabs(),
+          hybridDB.getChemicals()
+        ]);
+
+        // 2. Superadmin sees all labs; Staff & Student strictly see ONLY their assigned lab(s)
+        if (role === 'superadmin') {
+          setLabs(labsData);
+          setChemicals(items);
+          const activeLab = hybridDB.getActiveLabId();
+          setSelectedLabId(activeLab && labsData.some(l => l.id === activeLab) ? activeLab : 'all');
+        } else {
+          const myLabs = labsData.filter(l => assignedIds.includes(l.id));
+          const myChems = items.filter(c => c.lab_id && assignedIds.includes(c.lab_id));
+          setLabs(myLabs);
+          setChemicals(myChems);
+
+          const activeLab = hybridDB.getActiveLabId();
+          if (myLabs.length === 1) {
+            setSelectedLabId(myLabs[0].id);
+          } else if (myLabs.some(l => l.id === activeLab)) {
+            setSelectedLabId(activeLab);
+          } else {
+            setSelectedLabId('all');
+          }
+        }
+      } catch (e) {
+        setIsLoggedIn(false);
+        setUserRole('guest');
+        setLabs([]);
+        setChemicals(getPublicReferenceChemicals());
+      }
+
+      setIsLoading(false);
+    }
+
+    initSearch();
+  }, []);
 
   const filteredChemicals = chemicals.filter((chemical) => {
     const query = searchQuery.toLowerCase();
@@ -53,11 +88,11 @@ export default function SearchPage() {
       (chemical.name_en && chemical.name_en.toLowerCase().includes(query)) ||
       (chemical.cas_number && chemical.cas_number.toLowerCase().includes(query)) ||
       chemical.formula.toLowerCase().includes(query) ||
-      (chemical.storage_location && chemical.storage_location.toLowerCase().includes(query))
+      (isLoggedIn && chemical.storage_location && chemical.storage_location.toLowerCase().includes(query))
     );
 
     const matchesRisk = selectedRisk === "all" || chemical.risk_level === selectedRisk;
-    const matchesLab = selectedLabId === "all" || chemical.lab_id === selectedLabId;
+    const matchesLab = !isLoggedIn || selectedLabId === "all" || chemical.lab_id === selectedLabId;
 
     return matchesQuery && matchesRisk && matchesLab;
   });
@@ -76,10 +111,17 @@ export default function SearchPage() {
         <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4 pt-2">
           <div>
             <div className="inline-flex items-center gap-2 bg-emerald-500/10 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 dark:border-emerald-900/50 px-3 py-1 rounded-full text-xs font-semibold mb-2">
-              <Database size={14} /> 🔬 ฐานข้อมูลสารเคมี & SDS Catalog
+              <Database size={14} />
+              {isLoggedIn ? '🔬 คลังสารเคมีประจำห้องปฏิบัติการของคุณ' : '🌐 ฐานข้อมูลอ้างอิงความปลอดภัยสารเคมีมาตรฐาน (SDS)'}
             </div>
-            <h1 className="text-3xl font-extrabold text-slate-900 dark:text-white">ค้นหาข้อมูลสารเคมีและความปลอดภัย</h1>
-            <p className="text-slate-600 dark:text-slate-400 text-sm">ค้นหาข้อมูลความปลอดภัย, โครงสร้างเคมี, CAS Number, ข้อควรระวังในการจัดเก็บ และอุปกรณ์ PPE</p>
+            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white">
+              {isLoggedIn ? 'รายการสารเคมีและสต๊อกคงเหลือในแล็บ' : 'สืบค้นข้อมูลความปลอดภัยสารเคมีสากล'}
+            </h1>
+            <p className="text-slate-600 dark:text-slate-400 text-sm">
+              {isLoggedIn
+                ? 'แสดงเฉพาะสารเคมีและยอดคงเหลือในห้องปฏิบัติการที่คุณได้รับสิทธิ์เข้าใช้งานเท่านั้น'
+                : 'ค้นหาสูตรโมเลกุล โครงสร้าง 2D มาตรฐาน GHS ป้าย NFPA 704 อุปกรณ์ PPE และการปฐมพยาบาล'}
+            </p>
           </div>
 
           <div className="flex items-center gap-3">
@@ -88,21 +130,29 @@ export default function SearchPage() {
                 href="/requisitions"
                 className="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition-all shadow-md shadow-emerald-600/20 flex items-center gap-1.5"
               >
-                <FileSpreadsheet size={15} /> ขอเบิกสารเคมี
+                <FileSpreadsheet size={15} /> {userRole === 'staff' ? 'จัดการใบเบิกสาร' : 'ขอเบิกสารเคมีในแล็บ'}
               </Link>
             ) : (
               <span className="text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-900 px-3.5 py-1.5 rounded-full border border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center gap-1.5">
-                👁️ บุคคลทั่วไป (Guest Mode)
+                👁️ ข้อมูลอ้างอิงสาธารณะ (ไม่แสดงคลังภายใน)
               </span>
             )}
           </div>
         </div>
 
-        {/* Search & Filter Bar */}
+        {/* Notice if logged-in member has 0 assigned labs */}
+        {isLoggedIn && userRole !== 'superadmin' && labs.length === 0 && !isLoading && (
+          <div className="mb-6 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 p-4 rounded-2xl text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2.5">
+            <AlertTriangle size={18} className="shrink-0 text-amber-500" />
+            <span>บัญชีของคุณยังไม่ได้ผูกกับห้องปฏิบัติการใด กรุณาติดต่อเจ้าของห้องแล็บหรือผู้ดูแลระบบเพื่อกำหนดสิทธิ์เข้าห้องแล็บ</span>
+          </div>
+        )}
+
+        {/* Search & Filter Bar (Lab selector is completely hidden for Guests and single-lab users) */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 mb-8">
           
           {/* Search Input */}
-          <div className="md:col-span-6 relative">
+          <div className={`${isLoggedIn && labs.length > 1 ? 'md:col-span-6' : 'md:col-span-8'} relative`}>
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={18} />
             <input 
               type="text" 
@@ -116,26 +166,28 @@ export default function SearchPage() {
             />
           </div>
 
-          {/* Lab Filter */}
-          <div className="md:col-span-3 relative">
-            <Building className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={16} />
-            <select
-              value={selectedLabId}
-              onChange={(e) => {
-                setSelectedLabId(e.target.value);
-                setCurrentPage(0);
-              }}
-              className="w-full bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 rounded-2xl py-3.5 pl-10 pr-4 text-slate-900 dark:text-slate-200 text-xs font-semibold focus:outline-none focus:border-emerald-500 shadow-sm transition-colors appearance-none"
-            >
-              <option value="all">ทุกห้องปฏิบัติการ (All Labs)</option>
-              {labs.map(l => (
-                <option key={l.id} value={l.id}>{l.name_th} ({l.room_number})</option>
-              ))}
-            </select>
-          </div>
+          {/* Lab Filter — ONLY rendered when logged-in user has access to 2+ labs */}
+          {isLoggedIn && labs.length > 1 && (
+            <div className="md:col-span-3 relative">
+              <Building className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={16} />
+              <select
+                value={selectedLabId}
+                onChange={(e) => {
+                  setSelectedLabId(e.target.value);
+                  setCurrentPage(0);
+                }}
+                className="w-full bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 rounded-2xl py-3.5 pl-10 pr-4 text-slate-900 dark:text-slate-200 text-xs font-semibold focus:outline-none focus:border-emerald-500 shadow-sm transition-colors appearance-none cursor-pointer"
+              >
+                <option value="all">{userRole === 'superadmin' ? 'ทุกห้องปฏิบัติการในระบบ' : 'ทุกแล็บในสังกัดของฉัน'}</option>
+                {labs.map(l => (
+                  <option key={l.id} value={l.id}>{l.name_th} ({l.room_number})</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Risk Level Filter */}
-          <div className="md:col-span-3 relative">
+          <div className={`${isLoggedIn && labs.length > 1 ? 'md:col-span-3' : 'md:col-span-4'} relative`}>
             <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={16} />
             <select
               value={selectedRisk}
@@ -143,7 +195,7 @@ export default function SearchPage() {
                 setSelectedRisk(e.target.value);
                 setCurrentPage(0);
               }}
-              className="w-full bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 rounded-2xl py-3.5 pl-10 pr-4 text-slate-900 dark:text-slate-200 text-xs font-semibold focus:outline-none focus:border-emerald-500 shadow-sm transition-colors appearance-none"
+              className="w-full bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 rounded-2xl py-3.5 pl-10 pr-4 text-slate-900 dark:text-slate-200 text-xs font-semibold focus:outline-none focus:border-emerald-500 shadow-sm transition-colors appearance-none cursor-pointer"
             >
               <option value="all">ทุกระดับความเสี่ยง</option>
               <option value="ความเสี่ยงสูง">🔴 ความเสี่ยงสูง</option>
@@ -154,65 +206,60 @@ export default function SearchPage() {
 
         </div>
 
-        {/* Results Grid */}
+        {/* Loading State */}
         {isLoading ? (
-          <div className="flex flex-col justify-center items-center py-24 text-emerald-600 dark:text-emerald-400 gap-3">
-            <Loader2 size={36} className="animate-spin" />
-            <p className="text-sm text-slate-600 dark:text-slate-400">กำลังสืบค้นฐานข้อมูลสารเคมี...</p>
+          <div className="flex flex-col items-center justify-center py-20 text-emerald-500 gap-3">
+            <Loader2 className="animate-spin" size={40} />
+            <p className="text-slate-500 text-sm">กำลังโหลดฐานข้อมูลสารเคมี...</p>
           </div>
-        ) : paginatedItems.length === 0 ? (
-          <div className="bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500 dark:text-slate-400 shadow-sm">
-            <p className="text-lg font-bold text-slate-900 dark:text-white mb-1">ไม่พบสารเคมีที่ตรงกับการค้นหา</p>
-            <p className="text-xs text-slate-500">ลองตรวจสอบคำสะกด หรือเปลี่ยนตัวกรองห้องแล็บ/ระดับความเสี่ยง</p>
+        ) : filteredChemicals.length === 0 ? (
+          <div className="text-center py-16 bg-white dark:bg-[#0a0a0a] rounded-3xl border border-slate-200 dark:border-slate-800/80 shadow-sm">
+            <p className="text-slate-500 text-base mb-2">ไม่พบข้อมูลสารเคมีที่ตรงกับการค้นหา</p>
+            <button
+              onClick={() => {
+                setSearchQuery("");
+                setSelectedRisk("all");
+              }}
+              className="text-emerald-600 dark:text-emerald-400 text-xs underline hover:text-emerald-500 cursor-pointer"
+            >
+              ล้างตัวกรองการค้นหา
+            </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {paginatedItems.map((chemical) => {
-              const lab = labs.find(l => l.id === chemical.lab_id);
-              return (
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {paginatedItems.map((chemical) => (
                 <ChemicalCard 
                   key={chemical.id} 
-                  chemical={{
-                    id: chemical.id,
-                    nameTH: chemical.name_th,
-                    nameEN: chemical.name_en,
-                    formula: chemical.formula,
-                    cas: chemical.cas_number,
-                    riskLevel: chemical.risk_level,
-                    quantity: chemical.quantity,
-                    unit: chemical.unit,
-                    description: chemical.description,
-                    storageLocation: `${chemical.storage_location} (${lab?.room_number || 'Lab'})`
-                  }} 
+                  chemical={chemical} 
                   isLoggedIn={isLoggedIn}
                   userRole={userRole}
                 />
-              );
-            })}
-          </div>
-        )}
+              ))}
+            </div>
 
-        {/* Pagination Controls */}
-        {totalPages > 1 && (
-          <div className="flex justify-center items-center gap-4 mt-12 pb-8">
-            <button
-              onClick={() => setCurrentPage(prev => Math.max(0, prev - 1))}
-              disabled={currentPage === 0}
-              className="bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 disabled:opacity-30 text-slate-800 dark:text-white p-2.5 rounded-xl transition-all shadow-sm"
-            >
-              <ChevronLeft size={18} />
-            </button>
-            <span className="text-xs text-slate-600 dark:text-slate-400 font-medium">
-              หน้า <strong className="text-slate-900 dark:text-white">{currentPage + 1}</strong> จาก {totalPages} ({filteredChemicals.length} รายการ)
-            </span>
-            <button
-              onClick={() => setCurrentPage(prev => Math.min(totalPages - 1, prev + 1))}
-              disabled={currentPage >= totalPages - 1}
-              className="bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 disabled:opacity-30 text-slate-800 dark:text-white p-2.5 rounded-xl transition-all shadow-sm"
-            >
-              <ChevronRight size={18} />
-            </button>
-          </div>
+            {totalPages > 1 && (
+              <div className="mt-10 flex items-center justify-center gap-4">
+                <button
+                  onClick={() => setCurrentPage(p => Math.max(0, p - 1))}
+                  disabled={currentPage === 0}
+                  className="p-2.5 rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-40 hover:border-emerald-500 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-400">
+                  หน้าที่ {currentPage + 1} จาก {totalPages}
+                </span>
+                <button
+                  onClick={() => setCurrentPage(p => Math.min(totalPages - 1, p + 1))}
+                  disabled={currentPage >= totalPages - 1}
+                  className="p-2.5 rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-40 hover:border-emerald-500 transition-colors cursor-pointer"
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+            )}
+          </>
         )}
 
       </div>

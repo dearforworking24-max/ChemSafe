@@ -1,9 +1,8 @@
 "use client";
 
 import { useState, useEffect, useRef } from 'react';
-import { hybridDB } from '@/lib/supabase';
+import { hybridDB, getPublicReferenceChemicals } from '@/lib/supabase';
 import { ChemicalItem, evaluateChemicalCompatibility, CompatibilityResult } from '@/lib/chemical-engine';
-import { BIG_CHEMICAL_CATALOG } from '@/lib/multi-lab-engine';
 import { 
   Beaker, AlertTriangle, CheckCircle, ShieldAlert, 
   Flame, Skull, Info, RefreshCw, Activity, Shield,
@@ -32,19 +31,29 @@ export default function CheckPage() {
   useEffect(() => {
     async function loadData() {
       setIsLoading(true);
-      // โหลดสารเคมีทั้งหมดในระบบ (รวมทุกแล็บ + แคตตาล็อกกลาง 50+ รายการ)
-      const items = await hybridDB.getChemicals();
-      
-      // รวมกับ BIG_CHEMICAL_CATALOG และ Deduplicate ด้วย ID / CAS เพื่อให้มีสารครบทุกตัวในระบบ
       const map = new Map<string, ChemicalItem>();
-      for (const c of BIG_CHEMICAL_CATALOG) {
+      for (const c of getPublicReferenceChemicals()) {
         map.set(c.id, c);
       }
-      for (const c of items) {
-        map.set(c.id, c);
-      }
-      const allUnique = Array.from(map.values());
 
+      // หากล็อกอินแล้ว ให้รวมเฉพาะสารเคมีที่เพิ่มเองในแล็บที่ผู้ใช้สังกัดเท่านั้น (ไม่ดึงของแล็บอื่น)
+      const userSession = localStorage.getItem('chemSafeUser');
+      if (userSession) {
+        try {
+          const parsed = JSON.parse(userSession);
+          const role = parsed.role || 'student';
+          const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
+          const items = await hybridDB.getChemicals();
+          const permitted = role === 'superadmin'
+            ? items
+            : items.filter(c => c.lab_id && assignedIds.includes(c.lab_id));
+          for (const c of permitted) {
+            map.set(c.id, c);
+          }
+        } catch (e) {}
+      }
+
+      const allUnique = Array.from(map.values());
       setChemicals(allUnique);
       if (allUnique.length >= 2) {
         setChem1Id(allUnique[0].id);

@@ -17,6 +17,7 @@ export interface UserAccount {
   department: string;
   phone?: string;
   assigned_lab_ids?: string[];
+  must_change_password?: boolean;
   created_at: string;
 }
 

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from 'react';
-import { hybridDB } from '@/lib/supabase';
-import { Beaker, User, Lock, ArrowRight, ShieldCheck, School, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { hybridDB, isMockDatabaseMode } from '@/lib/supabase';
+import { Beaker, Lock, ShieldCheck, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
@@ -13,6 +13,11 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isDemoMode, setIsDemoMode] = useState(false);
+
+  useEffect(() => {
+    setIsDemoMode(isMockDatabaseMode());
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,55 +95,57 @@ export default function LoginPage() {
           </p>
         </div>
 
-        {/* Quick Demo Credentials Panel */}
-        <div className="mb-6 bg-slate-50 dark:bg-[#111] border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-          <p className="text-xs text-amber-600 dark:text-amber-400 font-bold mb-2 uppercase tracking-wider flex items-center gap-1.5">
-            ⚡ บัญชีทดสอบด่วน (Local Seed Accounts):
-          </p>
-          <div className="space-y-2 text-xs">
-            <div className="flex items-center justify-between bg-white dark:bg-black/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-              <div>
-                <strong className="text-purple-700 dark:text-purple-300 block font-semibold">👑 Superadmin</strong>
-                <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">superadmin@chemsafe.com / admin123</span>
+        {/* Quick Demo Credentials Panel — STRICTLY HIDDEN ON PRODUCTION */}
+        {isDemoMode && (
+          <div className="mb-6 bg-slate-50 dark:bg-[#111] border border-amber-300/70 dark:border-amber-800/60 rounded-2xl p-4">
+            <p className="text-xs text-amber-700 dark:text-amber-400 font-bold mb-2 uppercase tracking-wider flex items-center gap-1.5">
+              ⚡ บัญชีทดสอบด่วน (เฉพาะโหมด Test / Demo เท่านั้น):
+            </p>
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between bg-white dark:bg-black/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+                <div>
+                  <strong className="text-purple-700 dark:text-purple-300 block font-semibold">👑 Superadmin</strong>
+                  <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">superadmin@chemsafe.com / admin123</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemoLogin('superadmin@chemsafe.com', 'admin123')}
+                  className="bg-purple-100 dark:bg-purple-950/60 hover:bg-purple-200 dark:hover:bg-purple-900 text-purple-800 dark:text-purple-200 border border-purple-300 dark:border-purple-700 px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                >
+                  เข้าสู่ระบบ
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => handleQuickDemoLogin('superadmin@chemsafe.com', 'admin123')}
-                className="bg-purple-100 dark:bg-purple-950/60 hover:bg-purple-200 dark:hover:bg-purple-900 text-purple-800 dark:text-purple-200 border border-purple-300 dark:border-purple-700 px-3 py-1 rounded-lg text-xs font-bold transition-all"
-              >
-                เข้าสู่ระบบ
-              </button>
-            </div>
 
-            <div className="flex items-center justify-between bg-white dark:bg-black/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-              <div>
-                <strong className="text-emerald-700 dark:text-emerald-300 block font-semibold">👩‍🔬 Staff 1 (ดูแล 2 แล็บ)</strong>
-                <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">staff.somchai@chemsafe.com / staff123</span>
+              <div className="flex items-center justify-between bg-white dark:bg-black/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+                <div>
+                  <strong className="text-emerald-700 dark:text-emerald-300 block font-semibold">👩‍🔬 Staff 1 (ดูแล 2 แล็บ)</strong>
+                  <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">staff.somchai@chemsafe.com / staff123</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemoLogin('staff.somchai@chemsafe.com', 'staff123')}
+                  className="bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                >
+                  เข้าสู่ระบบ
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => handleQuickDemoLogin('staff.somchai@chemsafe.com', 'staff123')}
-                className="bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 px-3 py-1 rounded-lg text-xs font-bold transition-all"
-              >
-                เข้าสู่ระบบ
-              </button>
-            </div>
 
-            <div className="flex items-center justify-between bg-white dark:bg-black/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-              <div>
-                <strong className="text-blue-700 dark:text-blue-300 block font-semibold">🧪 Researcher / User (ผู้วิจัย)</strong>
-                <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">student.suda@university.edu / student123</span>
+              <div className="flex items-center justify-between bg-white dark:bg-black/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+                <div>
+                  <strong className="text-blue-700 dark:text-blue-300 block font-semibold">🧪 Lab User (ผู้ใช้งานแล็บ)</strong>
+                  <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">student.suda@university.edu / student123</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemoLogin('student.suda@university.edu', 'student123')}
+                  className="bg-blue-100 dark:bg-blue-950/60 hover:bg-blue-200 dark:hover:bg-blue-900 text-blue-800 dark:text-blue-200 border border-blue-300 dark:border-blue-700 px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                >
+                  เข้าสู่ระบบ
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => handleQuickDemoLogin('student.suda@university.edu', 'student123')}
-                className="bg-blue-100 dark:bg-blue-950/60 hover:bg-blue-200 dark:hover:bg-blue-900 text-blue-800 dark:text-blue-200 border border-blue-300 dark:border-blue-700 px-3 py-1 rounded-lg text-xs font-bold transition-all"
-              >
-                เข้าสู่ระบบ
-              </button>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Login Form */}
         <form onSubmit={handleLogin} className="space-y-4">
@@ -200,16 +207,13 @@ export default function LoginPage() {
             )}
           </button>
 
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <Link href="/" className="hover:text-slate-800 dark:hover:text-white">
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <Link href="/" className="hover:text-slate-800 dark:hover:text-white shrink-0">
               ← กลับหน้าแรก
             </Link>
-            <div>
-              ยังไม่มีบัญชี?{' '}
-              <Link href="/register" className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline">
-                ลงทะเบียนใหม่
-              </Link>
-            </div>
+            <span className="flex items-center gap-1 text-[11px] text-slate-400">
+              <Lock size={12} className="shrink-0" /> บัญชีออกโดยผู้ดูแลห้องปฏิบัติการเท่านั้น
+            </span>
           </div>
 
         </form>

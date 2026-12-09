@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { hybridDB } from '@/lib/supabase';
+import { hybridDB, getPublicReferenceChemicals } from '@/lib/supabase';
 import { ChemicalItem } from '@/lib/chemical-engine';
 import { Laboratory } from '@/lib/multi-lab-engine';
 import { 
@@ -54,51 +54,58 @@ export default function ScannerPage() {
     )
   );
 
-  // 1. ตรวจสอบการเข้าสู่ระบบ & โหลดข้อมูลแล็บที่ใช้งาน
+  // 1. ตรวจสอบการเข้าสู่ระบบ & โหลดข้อมูลแยกตามสิทธิ์ (Guest ไม่เห็นห้องแล็บหรือสต๊อกจริง; สมาชิกเห็นเฉพาะแล็บตัวเอง)
   useEffect(() => {
     async function init() {
-      let staffAssignedLabs: string[] = [];
-      let detectedRole = 'guest';
       const userSession = localStorage.getItem('chemSafeUser');
-      if (userSession) {
-        try {
-          const parsed = JSON.parse(userSession);
-          if (parsed && (parsed.role === 'student' || parsed.role === 'staff' || parsed.role === 'superadmin')) {
-            setIsLoggedIn(true);
-            detectedRole = parsed.role;
-            setUserRole(parsed.role);
-            if (parsed.email) setUserEmail(parsed.email);
-            if (parsed.full_name) setUserName(parsed.full_name);
-            if (Array.isArray(parsed.assigned_lab_ids)) {
-              staffAssignedLabs = parsed.assigned_lab_ids;
-              setAssignedLabIds(parsed.assigned_lab_ids);
-            }
-          }
-        } catch (e) {
-          // ignore
-        }
+      if (!userSession) {
+        const refChems = getPublicReferenceChemicals();
+        setIsLoggedIn(false);
+        setUserRole('guest');
+        setAllLabs([]);
+        setActiveLab(null);
+        setLabChemicals(refChems.slice(0, 12));
+        setAuthChecking(false);
+        return;
       }
 
-      // โหลดห้องแล็บทั้งหมดและห้องแล็บปัจจุบัน
+      let userAssignedLabs: string[] = [];
+      let detectedRole = 'guest';
+      try {
+        const parsed = JSON.parse(userSession);
+        if (parsed && (parsed.role === 'student' || parsed.role === 'staff' || parsed.role === 'superadmin')) {
+          setIsLoggedIn(true);
+          detectedRole = parsed.role;
+          setUserRole(parsed.role);
+          if (parsed.email) setUserEmail(parsed.email);
+          if (parsed.full_name) setUserName(parsed.full_name);
+          if (Array.isArray(parsed.assigned_lab_ids)) {
+            userAssignedLabs = parsed.assigned_lab_ids;
+            setAssignedLabIds(parsed.assigned_lab_ids);
+          }
+        }
+      } catch (e) {}
+
       const [labs, items] = await Promise.all([
         hybridDB.getLabs(),
         hybridDB.getChemicals()
       ]);
-      setAllLabs(labs);
+
+      const permittedLabs = detectedRole === 'superadmin'
+        ? labs
+        : labs.filter(l => userAssignedLabs.includes(l.id));
+      setAllLabs(permittedLabs);
 
       let currentLabId = hybridDB.getActiveLabId();
-      if (detectedRole === 'staff' && staffAssignedLabs.length > 0 && !staffAssignedLabs.includes(currentLabId)) {
-        currentLabId = staffAssignedLabs[0];
+      if (detectedRole !== 'superadmin' && permittedLabs.length > 0 && !permittedLabs.some(l => l.id === currentLabId)) {
+        currentLabId = permittedLabs[0].id;
         hybridDB.setActiveLabId(currentLabId);
       }
-      const currentLab = labs.find(l => l.id === currentLabId) || labs[0];
+      const currentLab = permittedLabs.find(l => l.id === currentLabId) || permittedLabs[0] || null;
       setActiveLab(currentLab);
 
-      // กรองรายการสารตัวอย่างตามห้องแล็บปัจจุบัน (หรือทั้งหมดหากเป็นผู้ใช้ทั่วไป)
-      const filtered = detectedRole === 'guest'
-        ? items.slice(0, 12)
-        : items.filter(c => c.lab_id === currentLab?.id);
-      setLabChemicals(filtered.length > 0 ? filtered : items.slice(0, 10));
+      const filtered = currentLab ? items.filter(c => c.lab_id === currentLab.id) : [];
+      setLabChemicals(filtered);
 
       setAuthChecking(false);
     }
@@ -195,7 +202,7 @@ export default function ScannerPage() {
     };
   }, [isCameraActive]);
 
-  // ฟังก์ชันค้นหาสารเคมีในห้องแล็บที่เลือก
+  // ฟังก์ชันค้นหาสารเคมีตามขอบเขตสิทธิ์ (Guest ค้นหาจากสารมาตรฐานกลาง; สมาชิกค้นหาเฉพาะแล็บที่ตนสังกัด)
   const handleSearchChemical = async (code: string) => {
     setIsLoading(true);
     setError(null);
@@ -203,37 +210,49 @@ export default function ScannerPage() {
     setUseAmount('');
 
     const query = code.trim().toLowerCase();
-    const items = await hybridDB.getChemicals();
-    
-    // ค้นหาสารเคมีเฉพาะในห้องแล็บปัจจุบันก่อน
-    const currentLabId = activeLab?.id;
-    const labItems = currentLabId ? items.filter(c => c.lab_id === currentLabId) : items;
 
-    let found = labItems.find(c => 
+    if (!isLoggedIn) {
+      const refItems = getPublicReferenceChemicals();
+      const foundRef = refItems.find(
+        c =>
+          c.id.toLowerCase() === query ||
+          c.cas_number.toLowerCase() === query ||
+          c.name_th.toLowerCase().includes(query) ||
+          (c.name_en && c.name_en.toLowerCase().includes(query)) ||
+          c.formula.toLowerCase() === query
+      );
+      if (foundRef) {
+        setChemical(foundRef);
+        setRemainingStock(null);
+      } else {
+        setError(`ไม่พบข้อมูลสารเคมีมาตรฐานที่ตรงกับรหัส "${code}"`);
+        setChemical(null);
+      }
+      setIsLoading(false);
+      return;
+    }
+
+    const allItems = await hybridDB.getChemicals();
+    const permittedItems =
+      userRole === 'superadmin'
+        ? allItems
+        : allItems.filter(c => c.lab_id && assignedLabIds.includes(c.lab_id));
+
+    const currentLabId = activeLab?.id;
+    const activeLabItems = currentLabId ? permittedItems.filter(c => c.lab_id === currentLabId) : permittedItems;
+
+    const matchFn = (c: ChemicalItem) =>
       c.id.toLowerCase() === query ||
       c.cas_number.toLowerCase() === query ||
       c.name_th.toLowerCase() === query ||
       (c.name_en && c.name_en.toLowerCase().includes(query)) ||
-      c.formula.toLowerCase() === query
-    );
+      c.formula.toLowerCase() === query;
 
-    // หากไม่พบในแล็บปัจจุบัน ให้ค้นหาจากทุกห้องแล็บเพื่อให้ดูข้อมูลความปลอดภัย (SDS) ได้เสมอ
+    const found = activeLabItems.find(matchFn) || permittedItems.find(matchFn);
+
     if (!found) {
-      const foundInOtherLab = items.find(c => 
-        c.id.toLowerCase() === query ||
-        c.cas_number.toLowerCase() === query ||
-        c.name_th.toLowerCase() === query ||
-        (c.name_en && c.name_en.toLowerCase().includes(query)) ||
-        c.formula.toLowerCase() === query
-      );
-
-      if (foundInOtherLab) {
-        setChemical(foundInOtherLab);
-        setRemainingStock(foundInOtherLab.quantity);
-      } else {
-        setError(`ไม่พบข้อมูลสารเคมีที่ตรงกับรหัส "${code}" ในระบบ`);
-        setChemical(null);
-      }
+      setError(`ไม่พบสารเคมีรหัส "${code}" ในคลังห้องปฏิบัติการที่คุณสังกัด`);
+      setChemical(null);
     } else {
       setChemical(found);
       setRemainingStock(found.quantity);
@@ -324,8 +343,8 @@ export default function ScannerPage() {
 
       <div className="max-w-4xl mx-auto space-y-4 md:space-y-6">
         
-        {/* Top Scoped Lab Indicator */}
-        {activeLab && (
+        {/* Top Scoped Lab Indicator (Logged-in members only — never shown to Guest) */}
+        {isLoggedIn && activeLab && (
           <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800/90 rounded-2xl p-3.5 flex items-center justify-between shadow-xs">
             <div className="flex items-center gap-2.5">
               <div className="p-2 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-700/50 rounded-xl text-[#149b5f] dark:text-emerald-400 shrink-0">
@@ -382,7 +401,7 @@ export default function ScannerPage() {
           <div className="flex items-center justify-between mb-2">
             <p className="text-xs text-slate-600 dark:text-slate-400 font-bold flex items-center gap-1.5">
               <Sparkles size={14} className="text-amber-500" />
-              สารเคมีในห้องแล็บนี้ ({labChemicals.length} รายการ):
+              {isLoggedIn ? `สารเคมีในห้องแล็บของคุณ (${labChemicals.length} รายการ):` : 'ตัวอย่างสารเคมีอ้างอิงมาตรฐาน:'}
             </p>
             <span className="text-[10px] text-slate-400">แตะเพื่อทดสอบสแกนทันที</span>
           </div>
@@ -560,10 +579,18 @@ export default function ScannerPage() {
                         <span className="text-slate-500 text-[11px] block">CAS No.:</span> 
                         <strong className="font-mono text-slate-700 dark:text-slate-300">{chemical.cas_number || '-'}</strong>
                       </div>
-                      <div className="col-span-2">
-                        <span className="text-slate-500 text-[11px] block">ตำแหน่งจัดเก็บ:</span> 
-                        <strong className="text-amber-600 dark:text-amber-400 text-xs font-semibold">{chemical.storage_location}</strong>
-                      </div>
+                      {isLoggedIn && (
+                        <>
+                          <div>
+                            <span className="text-slate-500 text-[11px] block">สต๊อกคงเหลือในแล็บ:</span>
+                            <strong className="font-mono text-slate-900 dark:text-white">{remainingStock ?? chemical.quantity} {chemical.unit}</strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 text-[11px] block">ตำแหน่งจัดเก็บ:</span> 
+                            <strong className="text-amber-600 dark:text-amber-400 text-xs font-semibold">{chemical.storage_location}</strong>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
 

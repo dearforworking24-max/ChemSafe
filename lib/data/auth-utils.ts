@@ -16,3 +16,19 @@ export async function hashPassword(password: string, salt: string): Promise<stri
   }
   return `hash_${Math.abs(hash).toString(16)}`;
 }
+
+// Generate unambiguous 8-character temporary password for Staff/Admin provisioning
+export function generateTempPassword(length = 8): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  if (typeof globalThis !== 'undefined' && globalThis.crypto && globalThis.crypto.getRandomValues) {
+    const arr = new Uint32Array(length);
+    globalThis.crypto.getRandomValues(arr);
+    return Array.from(arr, n => chars[n % chars.length]).join('');
+  }
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+

@@ -102,17 +102,19 @@ export default function ChemicalCard({
           <div className="space-y-2 text-sm text-slate-600 dark:text-slate-300 mb-6">
             <p className="flex"><span className="text-slate-400 dark:text-slate-500 w-24 shrink-0 text-xs">สูตรโมเลกุล:</span> <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">{formula}</span></p>
             <p className="flex"><span className="text-slate-400 dark:text-slate-500 w-24 shrink-0 text-xs">CAS Number:</span> <span className="font-mono text-slate-700 dark:text-slate-200">{cas}</span></p>
-            <p className="flex"><span className="text-slate-400 dark:text-slate-500 w-24 shrink-0 text-xs">ตำแหน่งเก็บ:</span> <span className="text-amber-600 dark:text-amber-400 text-xs font-semibold">{storageLocation}</span></p>
+            {isLoggedIn && (
+              <p className="flex"><span className="text-slate-400 dark:text-slate-500 w-24 shrink-0 text-xs">ตำแหน่งเก็บ:</span> <span className="text-amber-600 dark:text-amber-400 text-xs font-semibold">{storageLocation}</span></p>
+            )}
           </div>
         </div>
 
-        {/* Card Footer: Stock only visible to Staff/Admin. For Others: Safety Detail prompt */}
+        {/* Card Footer: Stock visible ONLY to authenticated members of this lab; Guests see SDS reference only */}
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between mt-auto">
-          {isStaffMember ? (
+          {isLoggedIn ? (
             <>
               <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
                 <Package size={16} />
-                <span className="text-xs font-medium">สต๊อกคงเหลือ (Staff):</span>
+                <span className="text-xs font-medium">สต๊อกคงเหลือในแล็บ:</span>
               </div>
               <div className="text-right">
                 <span className={`font-bold font-mono text-base ${quantity <= 500 ? 'text-red-500 dark:text-red-400' : 'text-slate-800 dark:text-slate-200'}`}>
@@ -188,7 +190,12 @@ export default function ChemicalCard({
                 {chemical.density && (
                   <div className="flex justify-between items-center"><span className="text-slate-400 dark:text-slate-500">ความหนาแน่น</span><span className="text-slate-700 dark:text-slate-300">{chemical.density}</span></div>
                 )}
-                <div className="flex justify-between items-center"><span className="text-slate-400 dark:text-slate-500">ตำแหน่ง</span><span className="text-amber-600 dark:text-amber-400 font-bold text-right">{storageLocation}</span></div>
+                {isLoggedIn && (
+                  <>
+                    <div className="flex justify-between items-center"><span className="text-slate-400 dark:text-slate-500">คงเหลือในแล็บ</span><span className="text-slate-900 dark:text-white font-mono font-bold">{quantity} {unit}</span></div>
+                    <div className="flex justify-between items-center"><span className="text-slate-400 dark:text-slate-500">ตำแหน่ง</span><span className="text-amber-600 dark:text-amber-400 font-bold text-right">{storageLocation}</span></div>
+                  </>
+                )}
               </div>
 
               {/* NFPA 704 Hazard Diamond */}
@@ -223,13 +230,15 @@ export default function ChemicalCard({
               )}
 
               <div className="mt-4 w-full space-y-2">
-                <Link
-                  href={`/print/${chemical.id || cas}`}
-                  target="_blank"
-                  className="w-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm"
-                >
-                  <Printer size={15} /> พิมพ์ฉลาก GHS พร้อม QR Code
-                </Link>
+                {isStaffMember && (
+                  <Link
+                    href={`/print/${chemical.id || cas}`}
+                    target="_blank"
+                    className="w-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm"
+                  >
+                    <Printer size={15} /> พิมพ์ฉลาก GHS พร้อม QR Code
+                  </Link>
+                )}
                 <a
                   href={`https://pubchem.ncbi.nlm.nih.gov/#query=${encodeURIComponent(cleanName || nameEN || formula)}`}
                   target="_blank"

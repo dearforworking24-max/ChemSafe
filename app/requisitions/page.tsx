@@ -37,7 +37,7 @@ export default function RequisitionsPage() {
         const parsed = JSON.parse(userSession);
         setCurrentUser(parsed);
         setIsAuthorized(true);
-        loadData();
+        loadData(parsed);
       } catch (e) {
         window.location.href = '/login';
       }
@@ -46,17 +46,36 @@ export default function RequisitionsPage() {
     }
   }, []);
 
-  const loadData = async () => {
+  const loadData = async (userOverride?: any) => {
     setIsLoading(true);
+    const activeUser = userOverride || currentUser;
+    const role = activeUser?.role || 'student';
+    const assignedIds: string[] = Array.isArray(activeUser?.assigned_lab_ids) ? activeUser.assigned_lab_ids : [];
+
     const [reqs, labsData, chemsData] = await Promise.all([
       hybridDB.getRequisitions(),
       hybridDB.getLabs(),
       hybridDB.getChemicals()
     ]);
+
+    const permittedLabs = role === 'superadmin'
+      ? labsData
+      : labsData.filter(l => assignedIds.includes(l.id));
+
+    const permittedChems = role === 'superadmin'
+      ? chemsData
+      : chemsData.filter(c => c.lab_id && assignedIds.includes(c.lab_id));
+
     setRequisitions(reqs);
-    setLabs(labsData);
-    setChemicals(chemsData);
-    if (labsData.length > 0) setSelectedLabId(labsData[0].id);
+    setLabs(permittedLabs);
+    setChemicals(permittedChems);
+    if (permittedLabs.length > 0) {
+      const activeLab = hybridDB.getActiveLabId();
+      const defaultLab = permittedLabs.find(l => l.id === activeLab) || permittedLabs[0];
+      setSelectedLabId(defaultLab.id);
+    } else {
+      setSelectedLabId('');
+    }
     setIsLoading(false);
   };
 
@@ -69,7 +88,13 @@ export default function RequisitionsPage() {
       return;
     }
 
-    const chem = chemicals.find(c => c.id === selectedChemId);
+    const assignedIds: string[] = Array.isArray(currentUser?.assigned_lab_ids) ? currentUser.assigned_lab_ids : [];
+    if (currentUser?.role !== 'superadmin' && !assignedIds.includes(selectedLabId)) {
+      alert('คุณสามารถขอเบิกสารเคมีได้เฉพาะในห้องปฏิบัติการที่คุณสังกัดเท่านั้น');
+      return;
+    }
+
+    const chem = chemicals.find(c => c.id === selectedChemId && c.lab_id === selectedLabId);
     const lab = labs.find(l => l.id === selectedLabId);
     if (!chem || !lab) return;
 
@@ -136,17 +161,22 @@ export default function RequisitionsPage() {
     }
   };
 
-  const filterableLabs = isStaff ? labs.filter(l => staffLabIds.includes(l.id)) : labs;
+  const filterableLabs = labs;
 
   // Role-aware requisition scope:
   // - Superadmin: all labs
   // - Staff: strictly requisitions submitted to their assigned lab(s)
-  // - Student: strictly their own submitted requisitions
+  // - Student: strictly their own submitted requisitions within their assigned lab(s)
+  const userAssignedLabs: string[] = Array.isArray(currentUser?.assigned_lab_ids) ? currentUser.assigned_lab_ids : [];
   const userRelevantReqs = isSuperadmin
     ? requisitions
     : isStaff
     ? requisitions.filter(r => staffLabIds.includes(r.lab_id))
-    : requisitions.filter(r => r.requester_email === currentUser?.email || r.requester_id === currentUser?.id);
+    : requisitions.filter(
+        r =>
+          userAssignedLabs.includes(r.lab_id) &&
+          (r.requester_email === currentUser?.email || r.requester_id === currentUser?.id)
+      );
 
   const filteredRequisitions = userRelevantReqs.filter(r => {
     const matchLab = selectedLabFilter === 'all' || r.lab_id === selectedLabFilter;
@@ -298,19 +328,21 @@ export default function RequisitionsPage() {
               />
             </div>
 
-            {/* Lab Filter */}
-            <div className="shrink-0 w-full md:w-60">
-              <select
-                value={selectedLabFilter}
-                onChange={(e) => setSelectedLabFilter(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-slate-700/80 rounded-xl py-2.5 px-3 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
-              >
-                <option value="all">{isStaff ? 'ทุกแล็บในความดูแลของฉัน' : 'ทุกห้องปฏิบัติการ (All Labs)'}</option>
-                {filterableLabs.map(l => (
-                  <option key={l.id} value={l.id}>{l.lab_code} - {l.name_th}</option>
-                ))}
-              </select>
-            </div>
+            {/* Lab Filter (Only shown if user has access to 2+ labs) */}
+            {filterableLabs.length > 1 && (
+              <div className="shrink-0 w-full md:w-60">
+                <select
+                  value={selectedLabFilter}
+                  onChange={(e) => setSelectedLabFilter(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-slate-700/80 rounded-xl py-2.5 px-3 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
+                >
+                  <option value="all">{isSuperadmin ? 'ทุกห้องปฏิบัติการ (All Labs)' : 'ทุกแล็บในสังกัดของฉัน'}</option>
+                  {filterableLabs.map(l => (
+                    <option key={l.id} value={l.id}>{l.lab_code} - {l.name_th}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Rows Per Page (Horpark Style) */}
             <div className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
