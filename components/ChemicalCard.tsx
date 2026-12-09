@@ -1,13 +1,62 @@
 "use client";
 
 import { useState } from 'react';
-import { Package, X, ShieldAlert, AlertTriangle, Info, Droplets, Wind, BookOpen, FileText } from 'lucide-react';
+import { Package, X, ShieldAlert, AlertTriangle, Info, Droplets, Wind, BookOpen, FileText, Printer, ExternalLink, CheckCircle, HeartPulse, Trash2, Shield } from 'lucide-react';
+import Link from 'next/link';
 
-export default function ChemicalCard({ chemical, isLoggedIn }: { chemical: any, isLoggedIn?: boolean }) {
+export default function ChemicalCard({ 
+  chemical, 
+  isLoggedIn,
+  userRole 
+}: { 
+  chemical: any, 
+  isLoggedIn?: boolean,
+  userRole?: string 
+}) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
 
-  const imageUrl = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(chemical.nameEN)}/PNG`;
+  // Check if caller or localStorage role is staff/superadmin
+  const isStaffMember = userRole === 'staff' || userRole === 'superadmin';
+
+  const nameTH = chemical.nameTH || chemical.name_th;
+  const nameEN = chemical.nameEN || chemical.name_en || '';
+  const formula = chemical.formula || '';
+  const cas = chemical.cas || chemical.cas_number || '-';
+  const riskLevel = chemical.riskLevel || chemical.risk_level || 'ความเสี่ยงต่ำ';
+  const quantity = chemical.quantity || 0;
+  const unit = chemical.unit || 'ml';
+  const description = chemical.description || '';
+  const storageLocation = chemical.storageLocation || chemical.storage_location || 'ชั้นวางสารเคมีทั่วไป';
+
+  const cleanName = (nameEN || '')
+    .replace(/\s*\d+([\.,]\d+)?\s*%/g, '')
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s*(AR Grade|HPLC Grade|USP Grade|Primary Standard|Self-Indicating|Pentahydrate|Dihydrate|Anhydrous|Grade)/gi, '')
+    .trim();
+
+  const hasValidCas = cas && cas !== '-' && /^\d+-\d+-\d+$/.test(cas.trim());
+
+  // Waterfall: 1. Custom image -> 2. Cactus by CAS -> 3. PubChem by clean name
+  const getInitialImageUrl = () => {
+    if (chemical.image_url) return chemical.image_url;
+    if (hasValidCas) return `https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(cas.trim())}/image`;
+    if (cleanName) return `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(cleanName)}/PNG`;
+    return '';
+  };
+
+  const [currentImgUrl, setCurrentImgUrl] = useState(getInitialImageUrl());
+  const [triedFallback, setTriedFallback] = useState(false);
+  const [allFailed, setAllFailed] = useState(!getInitialImageUrl());
+
+  const handleImageError = () => {
+    if (!triedFallback && cleanName && currentImgUrl.includes('cactus.nci.nih.gov')) {
+      setTriedFallback(true);
+      setCurrentImgUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(cleanName)}/PNG`);
+    } else {
+      setAllFailed(true);
+    }
+  };
 
   const getSafetyAdvice = (risk: string) => {
     if (risk === 'ความเสี่ยงสูง') return {
@@ -27,120 +76,284 @@ export default function ChemicalCard({ chemical, isLoggedIn }: { chemical: any, 
     };
   };
 
-  const advice = getSafetyAdvice(chemical.riskLevel);
+  const advice = getSafetyAdvice(riskLevel);
 
   return (
     <>
       <div 
         onClick={() => setIsModalOpen(true)}
-        className="bg-[#0a0a0a] border border-slate-800 rounded-2xl p-6 hover:border-green-500/50 hover:shadow-[0_0_15px_rgba(16,185,129,0.15)] transition-all cursor-pointer flex flex-col justify-between h-full group"
+        className="bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 hover:border-emerald-500/60 dark:hover:border-emerald-500/50 hover:shadow-lg dark:hover:shadow-[0_0_20px_rgba(16,185,129,0.12)] transition-all cursor-pointer flex flex-col justify-between h-full group"
       >
         <div>
           <div className="flex justify-between items-start mb-4">
             <div>
-              <h3 className="text-xl font-bold text-white group-hover:text-green-400 transition-colors">{chemical.nameTH}</h3>
-              <p className="text-sm text-slate-400">{chemical.nameEN}</p>
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">{nameTH}</h3>
+              <p className="text-sm text-slate-500 dark:text-slate-400">{nameEN}</p>
             </div>
-            <div className={`px-2.5 py-1 rounded-md text-xs border whitespace-nowrap ml-2 ${
-              chemical.riskLevel === 'ความเสี่ยงสูง' ? 'bg-red-950/30 text-red-400 border-red-900/50' : 
-              chemical.riskLevel === 'ความเสี่ยงปานกลาง' ? 'bg-yellow-950/30 text-yellow-400 border-yellow-900/50' :
-              'bg-blue-950/30 text-blue-400 border-blue-900/50'
+            <div className={`px-2.5 py-1 rounded-md text-xs border whitespace-nowrap ml-2 font-semibold ${
+              riskLevel === 'ความเสี่ยงสูง' ? 'bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50' : 
+              riskLevel === 'ความเสี่ยงปานกลาง' ? 'bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-900/50' :
+              'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900/50'
             }`}>
-              {chemical.riskLevel}
+              {riskLevel}
             </div>
           </div>
           
-          <div className="space-y-2 text-sm text-slate-300 mb-6">
-            <p className="flex"><span className="text-slate-500 w-24 shrink-0">สูตรโมเลกุล:</span> <span className="font-mono text-green-400">{chemical.formula}</span></p>
-            <p className="flex"><span className="text-slate-500 w-24 shrink-0">CAS Number:</span> <span className="font-mono">{chemical.cas}</span></p>
+          <div className="space-y-2 text-sm text-slate-600 dark:text-slate-300 mb-6">
+            <p className="flex"><span className="text-slate-400 dark:text-slate-500 w-24 shrink-0 text-xs">สูตรโมเลกุล:</span> <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">{formula}</span></p>
+            <p className="flex"><span className="text-slate-400 dark:text-slate-500 w-24 shrink-0 text-xs">CAS Number:</span> <span className="font-mono text-slate-700 dark:text-slate-200">{cas}</span></p>
+            <p className="flex"><span className="text-slate-400 dark:text-slate-500 w-24 shrink-0 text-xs">ตำแหน่งเก็บ:</span> <span className="text-amber-600 dark:text-amber-400 text-xs font-semibold">{storageLocation}</span></p>
           </div>
         </div>
 
-        {isLoggedIn && (
-          <div className="pt-4 border-t border-slate-800 flex items-center justify-between mt-auto">
-            <div className="flex items-center gap-2 text-slate-400">
-              <Package size={16} />
-              <span className="text-sm font-medium">สต๊อกคงเหลือ:</span>
-            </div>
-            <div className="text-right">
-              <span className={`font-bold text-lg ${chemical.quantity <= 10 ? 'text-red-400' : 'text-slate-200'}`}>
-                {chemical.quantity} <span className="text-sm font-normal text-slate-500 ml-1">{chemical.unit}</span>
+        {/* Card Footer: Stock only visible to Staff/Admin. For Others: Safety Detail prompt */}
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between mt-auto">
+          {isStaffMember ? (
+            <>
+              <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                <Package size={16} />
+                <span className="text-xs font-medium">สต๊อกคงเหลือ (Staff):</span>
+              </div>
+              <div className="text-right">
+                <span className={`font-bold font-mono text-base ${quantity <= 500 ? 'text-red-500 dark:text-red-400' : 'text-slate-800 dark:text-slate-200'}`}>
+                  {quantity} <span className="text-xs font-normal text-slate-400 ml-1">{unit}</span>
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center justify-between w-full text-xs text-slate-500 dark:text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Info size={14} className="text-emerald-600 dark:text-emerald-500" /> เอกสารข้อมูลความปลอดภัย (SDS)
+              </span>
+              <span className="text-[11px] bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-800">
+                คลิกดูข้อมูล
               </span>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {isModalOpen && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-[#0a0a0a] border border-slate-800 rounded-[2rem] w-full max-w-5xl max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col md:flex-row">
+        <div className="fixed inset-0 bg-black/70 dark:bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 rounded-[2rem] w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col md:flex-row text-slate-800 dark:text-slate-200">
             
-            <div className="w-full md:w-2/5 bg-[#111] p-8 flex flex-col items-center justify-center border-r border-slate-800 relative">
-              <button onClick={() => setIsModalOpen(false)} className="absolute top-4 left-4 md:hidden text-slate-400 hover:text-white bg-slate-900 p-2 rounded-full"><X size={20} /></button>
+            {/* Left Col: Chemical Image & Key Info */}
+            <div className="w-full md:w-2/5 bg-slate-50 dark:bg-[#111] p-6 md:p-8 flex flex-col items-center justify-center border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 relative">
+              <button 
+                onClick={() => setIsModalOpen(false)} 
+                className="absolute top-4 left-4 md:hidden text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white bg-slate-200 dark:bg-slate-900 p-2 rounded-full"
+              >
+                <X size={20} />
+              </button>
               
-            
-              <div className="w-64 h-64 md:w-72 md:h-72 bg-white rounded-3xl mb-6 p-4 flex items-center justify-center shadow-inner overflow-hidden">
-                {!imgError ? (
+              <div className="w-56 h-56 bg-white dark:bg-[#0c0f17] rounded-3xl mb-6 p-4 flex items-center justify-center shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+                {!allFailed && currentImgUrl ? (
                   <img 
-                    src={imageUrl} 
-                    alt={chemical.nameEN} 
-                    onError={() => setImgError(true)}
-                    className="w-full h-full object-contain filter contrast-125"
+                    src={currentImgUrl} 
+                    alt={cleanName || nameEN} 
+                    onError={handleImageError}
+                    className="w-full h-full object-contain filter contrast-125 transition-all duration-300"
                   />
                 ) : (
-                  <div className="text-slate-400 flex flex-col items-center">
-                    <Info size={40} className="mb-2 opacity-50" />
-                    <span className="text-sm text-center">ไม่มีรูปโครงสร้าง<br/>ในฐานข้อมูลสากล</span>
+                  <div className="w-full h-full rounded-2xl bg-gradient-to-br from-emerald-50/80 to-teal-50/80 dark:from-emerald-950/30 dark:to-slate-900 border border-emerald-200/60 dark:border-emerald-800/40 p-3.5 flex flex-col items-center justify-between text-center relative overflow-hidden">
+                    <div className="w-full flex justify-between items-center text-[10px] text-emerald-700 dark:text-emerald-400 font-bold uppercase tracking-wider">
+                      <span>Formula Card</span>
+                      <span>{cas !== '-' ? `CAS: ${cas}` : ''}</span>
+                    </div>
+                    <div className="my-auto py-1">
+                      <div className="text-2xl font-black font-mono tracking-tight text-emerald-600 dark:text-emerald-400 mb-0.5">
+                        {formula || 'N/A'}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 max-w-[170px]">
+                        {cleanName || nameTH}
+                      </div>
+                    </div>
+                    <div className="w-full pt-1 border-t border-emerald-200/50 dark:border-emerald-800/40 text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1 font-medium">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block animate-pulse"></span>
+                      {chemical.molecular_weight ? `MW: ${chemical.molecular_weight}` : 'โครงสร้างโมเลกุลมาตรฐาน'}
+                    </div>
                   </div>
                 )}
               </div>
               
-              <h2 className="text-3xl font-black text-white text-center leading-tight mb-2">{chemical.nameTH}</h2>
-              <h3 className="text-lg text-slate-400 text-center font-mono mb-6">{chemical.nameEN}</h3>
+              <h2 className="text-2xl font-black text-slate-900 dark:text-white text-center leading-tight mb-1">{nameTH}</h2>
+              <h3 className="text-sm text-slate-500 dark:text-slate-400 text-center font-mono mb-4">{nameEN}</h3>
 
-              <div className="w-full space-y-3 bg-[#050505] p-4 rounded-2xl border border-slate-800">
-                <div className="flex justify-between items-center"><span className="text-slate-500 text-sm">สูตรเคมี</span><span className="text-green-400 font-mono font-bold">{chemical.formula}</span></div>
-                <div className="flex justify-between items-center"><span className="text-slate-500 text-sm">CAS No.</span><span className="text-slate-200 font-mono">{chemical.cas}</span></div>
-              </div>
-            </div>
-
-            <div className="w-full md:w-3/5 p-8 relative flex flex-col">
-              <button onClick={() => setIsModalOpen(false)} className="hidden md:block absolute top-6 right-6 text-slate-400 hover:text-white bg-slate-900 p-2 rounded-full transition-colors"><X size={20} /></button>
-              
-              <div className="mb-6">
-                <h4 className="text-lg font-bold text-white mb-4 flex items-center gap-2"><ShieldAlert className="text-green-500"/> ระดับความเสี่ยงและอันตราย</h4>
-                <div className={`p-4 rounded-xl border ${
-                  chemical.riskLevel === 'ความเสี่ยงสูง' ? 'bg-red-950/20 border-red-900/50 text-red-400' : 
-                  chemical.riskLevel === 'ความเสี่ยงปานกลาง' ? 'bg-yellow-950/20 border-yellow-900/50 text-yellow-400' :
-                  'bg-blue-950/20 border-blue-900/50 text-blue-400'
-                }`}>
-                  <p className="font-bold text-lg mb-1">{chemical.riskLevel}</p>
-                </div>
+              <div className="w-full space-y-2 bg-white dark:bg-[#050505] p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs shadow-sm">
+                <div className="flex justify-between items-center"><span className="text-slate-400 dark:text-slate-500">สูตรเคมี</span><span className="text-emerald-600 dark:text-emerald-400 font-mono font-bold">{formula}</span></div>
+                <div className="flex justify-between items-center"><span className="text-slate-400 dark:text-slate-500">CAS No.</span><span className="text-slate-800 dark:text-slate-200 font-mono">{cas}</span></div>
+                {chemical.molecular_weight && (
+                  <div className="flex justify-between items-center"><span className="text-slate-400 dark:text-slate-500">มวลโมเลกุล</span><span className="text-slate-700 dark:text-slate-300">{chemical.molecular_weight}</span></div>
+                )}
+                {chemical.density && (
+                  <div className="flex justify-between items-center"><span className="text-slate-400 dark:text-slate-500">ความหนาแน่น</span><span className="text-slate-700 dark:text-slate-300">{chemical.density}</span></div>
+                )}
+                <div className="flex justify-between items-center"><span className="text-slate-400 dark:text-slate-500">ตำแหน่ง</span><span className="text-amber-600 dark:text-amber-400 font-bold text-right">{storageLocation}</span></div>
               </div>
 
-              {/*  ดึง Description มาโชว์ตรงนี้ */}
-              {chemical.description && (
-                <div className="mb-6">
-                  <h4 className="text-sm font-bold text-slate-300 mb-2 flex items-center gap-2"><FileText size={16} className="text-emerald-500"/> รายละเอียดเชิงลึก</h4>
-                  <p className="text-sm text-slate-300 leading-relaxed bg-emerald-950/10 p-4 rounded-xl border border-emerald-900/30 whitespace-pre-line">
-                    {chemical.description}
+              {/* NFPA 704 Hazard Diamond */}
+              {chemical.nfpa && (
+                <div className="mt-4 w-full bg-white dark:bg-[#050505] p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col items-center shadow-sm">
+                  <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
+                    NFPA 704 Hazard Diamond
                   </p>
+                  <div className="relative w-24 h-24 flex items-center justify-center">
+                    <div className="absolute w-16 h-16 rotate-45 border-2 border-slate-700 dark:border-slate-600 grid grid-cols-2 grid-rows-2 overflow-hidden shadow-md">
+                      <div className="bg-red-600 flex items-center justify-center text-white font-black text-xs" title="ความไวไฟ (Flammability)">
+                        <span className="-rotate-45">{chemical.nfpa.flammability ?? 0}</span>
+                      </div>
+                      <div className="bg-amber-400 flex items-center justify-center text-black font-black text-xs" title="ความไวต่อปฏิกิริยา (Instability)">
+                        <span className="-rotate-45">{chemical.nfpa.instability ?? 0}</span>
+                      </div>
+                      <div className="bg-blue-600 flex items-center justify-center text-white font-black text-xs" title="อันตรายต่อสุขภาพ (Health)">
+                        <span className="-rotate-45">{chemical.nfpa.health ?? 0}</span>
+                      </div>
+                      <div className="bg-white flex items-center justify-center text-black font-black text-[10px]" title="อันตรายเฉพาะ (Special)">
+                        <span className="-rotate-45">{chemical.nfpa.special || '-'}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400 mt-1 text-center">
+                    <span className="text-blue-600 dark:text-blue-400 font-medium">น้ำเงิน: สุขภาพ</span>
+                    <span className="text-red-600 dark:text-red-400 font-medium">แดง: ไวไฟ</span>
+                    <span className="text-amber-600 dark:text-amber-400 font-medium">เหลือง: ความไว</span>
+                    <span className="text-slate-600 dark:text-slate-300 font-medium">ขาว: เฉพาะ</span>
+                  </div>
                 </div>
               )}
 
+              <div className="mt-4 w-full space-y-2">
+                <Link
+                  href={`/print/${chemical.id || cas}`}
+                  target="_blank"
+                  className="w-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm"
+                >
+                  <Printer size={15} /> พิมพ์ฉลาก GHS พร้อม QR Code
+                </Link>
+                <a
+                  href={`https://pubchem.ncbi.nlm.nih.gov/#query=${encodeURIComponent(cleanName || nameEN || formula)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/50 text-xs font-semibold py-2 px-4 rounded-xl flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <ExternalLink size={13} /> ดูข้อมูลเพิ่มเติมบน PubChem
+                </a>
+              </div>
+            </div>
+
+            {/* Right Col: Safety Guidelines */}
+            <div className="w-full md:w-3/5 p-6 md:p-8 relative flex flex-col justify-between">
+              <button 
+                onClick={() => setIsModalOpen(false)} 
+                className="hidden md:block absolute top-6 right-6 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 rounded-full transition-colors"
+              >
+                <X size={20} />
+              </button>
+              
               <div className="space-y-4">
                 <div>
-                  <h4 className="text-sm font-bold text-slate-300 mb-2 flex items-center gap-2"><BookOpen size={16} className="text-blue-500"/> อุปกรณ์ป้องกัน (PPE)</h4>
-                  <p className="text-sm text-slate-400 bg-[#111] p-3 rounded-lg border border-slate-800">{advice.ppe}</p>
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-2 flex items-center gap-2"><ShieldAlert className="text-emerald-600 dark:text-emerald-500" size={18}/> ระดับความเสี่ยงและกลุ่มปฏิกิริยา</h4>
+                  <div className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                    riskLevel === 'ความเสี่ยงสูง' ? 'bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400' : 
+                    riskLevel === 'ความเสี่ยงปานกลาง' ? 'bg-amber-50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900/50 text-amber-600 dark:text-amber-400' :
+                    'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/50 text-emerald-600 dark:text-emerald-400'
+                  }`}>
+                    <p className="font-bold text-sm">{riskLevel}</p>
+                    {chemical.reactive_group && (
+                      <span className="text-[11px] font-mono bg-white/80 dark:bg-slate-900/80 text-slate-700 dark:text-slate-300 px-2.5 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                        กลุ่ม: {chemical.reactive_group}
+                      </span>
+                    )}
+                  </div>
+                  {Array.isArray(chemical.ghs_pictograms) && chemical.ghs_pictograms.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {chemical.ghs_pictograms.map((ghs: string, i: number) => (
+                        <span key={i} className="text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 px-2 py-0.5 rounded-md">
+                          ⚠️ GHS: {ghs}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-300 mb-2 flex items-center gap-2"><Wind size={16} className="text-purple-500"/> ข้อกำหนดการจัดเก็บ</h4>
-                  <p className="text-sm text-slate-400 bg-[#111] p-3 rounded-lg border border-slate-800">{advice.storage}</p>
+
+                {description && (
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5"><FileText size={15} className="text-emerald-600 dark:text-emerald-500"/> รายละเอียดสารเคมี</h4>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-[#111] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                      {description}
+                    </p>
+                  </div>
+                )}
+
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5"><Shield size={14} className="text-emerald-600 dark:text-emerald-400"/> อุปกรณ์ป้องกันส่วนบุคคล (PPE)</h4>
+                    {Array.isArray(chemical.ppe) && chemical.ppe.length > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {chemical.ppe.map((item: string, idx: number) => (
+                          <div key={idx} className="flex items-center gap-1.5 bg-slate-50 dark:bg-[#111] p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+                            <CheckCircle size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>{item}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-[#111] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">{advice.ppe}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5"><HeartPulse size={14} className="text-red-600 dark:text-red-400"/> ขั้นตอนการปฐมพยาบาลฉุกเฉิน (First-Aid SOP)</h4>
+                    {chemical.first_aid && typeof chemical.first_aid === 'object' ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-red-50/60 dark:bg-red-950/15 p-3 rounded-xl border border-red-200/70 dark:border-red-900/40">
+                        <div className="bg-white dark:bg-[#111] p-2.5 rounded-lg border border-red-100 dark:border-red-900/30">
+                          <strong className="text-red-700 dark:text-red-300 block mb-0.5">👁️ สัมผัสดวงตา:</strong>
+                          <span className="text-slate-600 dark:text-slate-300 leading-relaxed">{chemical.first_aid.eyes}</span>
+                        </div>
+                        <div className="bg-white dark:bg-[#111] p-2.5 rounded-lg border border-red-100 dark:border-red-900/30">
+                          <strong className="text-red-700 dark:text-red-300 block mb-0.5">🖐️ สัมผัสผิวหนัง:</strong>
+                          <span className="text-slate-600 dark:text-slate-300 leading-relaxed">{chemical.first_aid.skin}</span>
+                        </div>
+                        <div className="bg-white dark:bg-[#111] p-2.5 rounded-lg border border-red-100 dark:border-red-900/30">
+                          <strong className="text-red-700 dark:text-red-300 block mb-0.5">🫁 สูดดมไอระเหย:</strong>
+                          <span className="text-slate-600 dark:text-slate-300 leading-relaxed">{chemical.first_aid.inhalation}</span>
+                        </div>
+                        <div className="bg-white dark:bg-[#111] p-2.5 rounded-lg border border-red-100 dark:border-red-900/30">
+                          <strong className="text-red-700 dark:text-red-300 block mb-0.5">⚠️ กลืนกิน:</strong>
+                          <span className="text-slate-600 dark:text-slate-300 leading-relaxed">{chemical.first_aid.ingestion}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-[#111] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">{advice.firstAid}</p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5"><BookOpen size={14} className="text-blue-600 dark:text-blue-400"/> ข้อกำหนดการจัดเก็บ</h4>
+                      <p className="text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-[#111] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 leading-relaxed">
+                        {chemical.storage_rules || advice.storage}
+                      </p>
+                    </div>
+                    {chemical.disposal_instructions && (
+                      <div>
+                        <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5"><Trash2 size={14} className="text-orange-600 dark:text-orange-400"/> การกำจัดของเสียสารเคมี</h4>
+                        <p className="text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-[#111] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 leading-relaxed">
+                          {chemical.disposal_instructions}
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-300 mb-2 flex items-center gap-2"><Droplets size={16} className="text-blue-400"/> การปฐมพยาบาล</h4>
-                  <p className="text-sm text-slate-400 bg-[#111] p-3 rounded-lg border border-slate-800">{advice.firstAid}</p>
-                </div>
+              </div>
+
+              <div className="pt-6 mt-6 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                <button
+                  onClick={() => setIsModalOpen(false)}
+                  className="bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 px-5 py-2 rounded-xl text-xs font-medium transition-colors"
+                >
+                  ปิดหน้าต่าง
+                </button>
               </div>
 
             </div>

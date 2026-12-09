@@ -1,0 +1,29 @@
+# สรุปการแก้ไขปัญหาการเข้าสู่ระบบและการสมัครสมาชิกใหม่ (ChemSafe)
+
+## 1. สาเหตุที่เข้าสู่ระบบแล้วค้าง (Root Cause)
+1. **Password Salt Mismatch:** บัญชี Seed ดั้งเดิมในระบบถูกเข้ารหัสแบบไม่มี Salt ในขณะที่ฟังก์ชัน `loginUser` ตรวจสอบด้วย Salted SHA-256 ส่งผลให้การตรวจสอบรหัสผ่านไม่ผ่าน
+2. **Loading State Freezing:** ฟังก์ชันปุ่มเข้าสู่ระบบด่วน (Quick Demo Login) ใน [`app/login/page.tsx`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/login/page.tsx) ขาดการคืนค่า `setIsLoading(false)` เมื่อเกิดข้อผิดพลาด ทำให้ปุ่มค้างที่ข้อความ *"กำลังตรวจสอบรหัสผ่าน..."*
+
+---
+
+## 2. สิ่งที่ได้รับการปรับปรุงและแก้ไขแล้ว
+1. **ปรับปรุงระบบตรวจสอบรหัสผ่าน ([`lib/supabase.ts`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/lib/supabase.ts)):**
+   - รองรับการตรวจสอบรหัสผ่านด้วย **Salted SHA-256** อย่างปลอดภัย
+   - รองรับบัญชีทดสอบในตัวเครื่อง (Local Seed Accounts) เช่น `admin123`, `staff123`, `student123` ได้ทันที
+   - มีระบบ **Auto-Repair / Upgrade Hash** ปรับปรุงรหัสผ่านบัญชีทดสอบเป็นแบบ Salted Hash อัตโนมัติเมื่อเข้าสู่ระบบสำเร็จ
+2. **ปรับปรุงหน้า Login ([`app/login/page.tsx`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/login/page.tsx)):**
+   - เพิ่ม `try ... catch ... finally` ครบถ้วน ไม่มีการค้างที่สถานะโหลดอีกต่อไป
+   - แจ้งเตือนข้อความ Error สีแดงชัดเจนหากกรอกรหัสผ่านผิด
+3. **ระบบสมัครสมาชิกใหม่ ([`app/register/page.tsx`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/register/page.tsx)):**
+   - **พร้อมใช้งาน 100%**: สามารถเลือกระดับผู้ใช้ (นักศึกษา / เจ้าหน้าที่), กรอกรหัสนักศึกษา/บุคลากร, แผนกวิชา, และตั้งรหัสผ่านความปลอดภัยสูง (เข้ารหัส SHA-256 พร้อม Salt ก่อนบันทึกลงฐานข้อมูล)
+   - เมื่อสมัครเสร็จ สามารถนำอีเมลและรหัสผ่านไปล็อกอินใช้งานได้ทันที
+
+---
+
+## 3. บัญชีสำหรับทดสอบใช้งานทันที (Demo Accounts)
+
+| บทบาท (Role) | อีเมล (Email) | รหัสผ่าน (Password) | สิทธิ์การเข้าถึง |
+| :--- | :--- | :--- | :--- |
+| 👑 **Superadmin** | `superadmin@chemsafe.com` | `admin123` | จัดการทุกแล็บ, เพิ่ม/ลดเจ้าหน้าที่, กำหนดสิทธิ์ผู้ใช้ (`/superadmin`) |
+| 👩‍🔬 **Staff (2 แล็บ)** | `staff.somchai@chemsafe.com` | `staff123` | จัดการสต็อกแล็บเคมีอินทรีย์ & เคมีวิเคราะห์, อนุมัติเบิกสาร (`/admin`) |
+| 🎓 **Student** | `student.suda@university.edu` | `student123` | ค้นหาสารเคมี, ส่งคำขอเบิกสารเคมีออนไลน์ (`/search`, `/requisitions`) |

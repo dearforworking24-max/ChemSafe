@@ -1,0 +1,81 @@
+# แผนพัฒนายกระดับโปรเจค ChemSafe (CS Senior Project Transformation Plan)
+
+โปรเจค ChemSafe จะถูกปรับปรุงและพัฒนาให้กลายเป็นระบบบริหารจัดการคลังสารเคมีและผู้ช่วยวิเคราะห์ความปลอดภัยอัจฉริยะที่สมบูรณ์แบบ ทั้งในด้าน **AI/Computer Vision, สถาปัตยกรรมระบบ, การจัดการข้อมูลจริง และความปลอดภัย (Security & RBAC)**
+
+---
+
+## 🎯 สรุปการปรับปรุงและฟีเจอร์ใหม่
+
+```mermaid
+graph TD
+    A[ChemSafe Platform] --> B[AI & Computer Vision Engine]
+    A --> C[Smart Lab Inventory & Audit]
+    A --> D[Chemical Reactivity & Hazard Matrix]
+    A --> E[RBAC & System Resilience]
+
+    B --> B1[Gemini 1.5 Flash Safety Analysis API]
+    B --> B2[AI Vision OCR: สแกนฉลาก/SDS สกัดข้อมูลอัตโนมัติ]
+    B --> B3[AI Interactive Lab Assistant Chatbot]
+
+    C --> C1[QR Code / Barcode Scanner ตัดสต๊อก Real-time]
+    C --> C2[Dynamic GHS Printable Labels พร้อม QR Code]
+    C --> C3[Audit Trail & Export รายงาน CSV/Excel]
+
+    D --> D1[Chemical Compatibility Matrix Engine]
+    D --> D2[AI Reaction Simulation & Emergency PPE Guideline]
+
+    E --> E1[แก้ปัญหา Role Mismatch ระหว่าง Admin/Member/User]
+    E --> E2[Graceful Hybrid Mode: รองรับทั้ง Supabase จริงและ Mock Fallback เมื่อยังไม่ได้ต่อ Key]
+```
+
+---
+
+## 📋 รายละเอียดการปรับปรุงแต่ละส่วน (Proposed Changes)
+
+### 1. การแก้ไขสภาพแวดล้อมและระบบพื้นฐาน (Core & Environment)
+- **คัดลอก/จัดวางไฟล์ `.env.local`**: วางไว้ในตำแหน่งที่ถูกต้อง (`ChemSafe/ChemSafe/.env.local`)
+- **Hybrid Data Layer ([`lib/supabase.ts`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/lib/supabase.ts))**: ให้ระบบทำงานได้อย่างราบรื่นทั้งเมื่อเชื่อมต่อ Supabase จริง หรือ Fallback ไปยังฐานข้อมูลจำลองอัตโนมัติหากยังไม่ได้ใส่ Supabase Key (ป้องกันหน้าเว็บขาว/ค้างตอนทดสอบ)
+- **Role-Based Authentication Fix**: ปรับระบบสิทธิ์ (Admin / Lab Member / Student User / Guest) ให้สอดคล้องกันทุกหน้า ป้องกันปัญหาผู้ใช้ล็อกอินแล้วเข้าหน้าสแกนไม่ได้
+
+---
+
+### 2. โมดูล AI & Vision Intelligence (จุดเด่นหลักสำหรับ CS)
+- **[NEW] AI Label Scanner & SDS OCR API (`app/api/scan-label/route.ts`)**:
+  - รองรับการอัปโหลดรูปถ่ายฉลากขวดสารเคมี หรือถ่ายภาพจากกล้อง
+  - ใช้ **Gemini 1.5 Flash Multimodal Vision** สกัดชื่อสาร (ไทย/อังกฤษ), สูตรโมเลกุล, CAS Number, ระดับความเสี่ยง, สัญลักษณ์ GHS และคำเตือนอัตโนมัติ
+- **เชื่อมต่อ Real AI Hazard Prediction ([`app/predict/page.tsx`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/predict/page.tsx) & [`app/api/predict/route.ts`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/api/predict/route.ts))**:
+  - เปลี่ยนจาก If-Else จำลอง เป็นการเรียก Gemini API จริง พร้อมผลลัพธ์โครงสร้าง JSON คุณภาพสูง
+  - เพิ่มการประเมิน NFPA 704 Diamond (Health, Flammability, Instability, Special Hazard)
+  - เพิ่มแนวทางการสวมใส่อุปกรณ์ป้องกัน (PPE Checklist) และการปฐมพยาบาลฉุกเฉิน
+- **ปรับปรุง AI Emergency Chatbot ([`components/AIChatbot.tsx`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/components/AIChatbot.tsx))**:
+  - รองรับ Quick Prompt แนะนำ (เช่น "กรดกระเด็นเข้าตาทำอย่างไร", "เอทานอลเก็บคู่กับอะไรไม่ได้")
+  - ปรับปรุงการตอบสนองให้เป็นข้อๆ เข้าใจง่ายในสถานการณ์ฉุกเฉิน
+
+---
+
+### 3. ระบบจำลองปฏิกิริยาและความเข้ากันได้ของสาร ([`app/check/page.tsx`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/check/page.tsx))
+- ยกระดับจาก If-Else แบบง่าย ให้มี **Chemical Reactivity Matrix Engine**:
+  - รองรับการเลือกสารเคมี 2 ชนิดจากฐานข้อมูล หรือกรอกชื่อสารอิสระ
+  - จำลองประเภทปฏิกิริยา (Exothermic Heat, Toxic Gas Generation, Explosion Hazard, Flammable Gas)
+  - AI Hazard & Spill Response Guide แนะนำวิธีการดับเพลิงและการอพยพเฉพาะกรณี
+
+---
+
+### 4. ระบบคลังสารเคมีและสแกนเนอร์ ([`app/scanner/page.tsx`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/scanner/page.tsx) & [`app/admin/page.tsx`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/admin/page.tsx))
+- **Smart Scanner**: รวมทั้งโหมด **สแกน QR Code/Barcode** และโหมด **AI Photo Scanner (ถ่ายรูปฉลาก)** ในหน้าเดียว
+- **Audit Log & Export**: เพิ่มปุ่ม Export ประวัติการเบิกใช้สารเคมีเป็นไฟล์ **CSV/Excel** ในหน้า Admin สำหรับนำไปใช้เป็นรายงาน Compliance ของมหาวิทยาลัย
+- **Dynamic GHS Label Print ([`app/print/[id]/page.tsx`](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/print/[id]/page.tsx))**: ปรับปรุงหน้าพิมพ์ฉลากให้มี QR Code บาร์โค้ดจริงที่สแกนแล้วเปิดดูข้อมูลสารเคมีได้ทันที
+
+---
+
+## 🧪 แผนการทดสอบ (Verification Plan)
+
+### การทดสอบระบบ (Manual & Automated Tests)
+1. **ทดสอบ Build & Compile:** รัน `npm run build` เพื่อตรวจสอบ TypeScript types และ Next.js Route ทั้งหมดว่าผ่าน 100% ไม่มีข้อผิดพลาด
+2. **ทดสอบระบบ AI Prediction:** กรอกชื่อสารเคมี เช่น "Nitric Acid" (HNO3) และ "Sodium Cyanide" (NaCN) เพื่อตรวจสอบว่า AI ส่งค่าวิเคราะห์ความเสี่ยงและ PPE ออกมาถูกต้อง
+3. **ทดสอบ AI Label Vision Scanner:** ทดสอบอัปโหลดภาพฉลากสารเคมีและตรวจดูความแม่นยำในการดึงข้อมูล
+4. **ทดสอบระบบความเข้ากันของสาร (`/check`):** ทดสอบคู่สารเคมีอันตราย เช่น กรดแก่ + เบสแก่ หรือ กรดแก่ + สารไวไฟ
+5. **ทดสอบสแกนเนอร์ & การตัดสต๊อก (`/scanner`):** ทดสอบการตัดยอดและตรวจสอบว่าบันทึกลง Audit Log Table เรียบร้อย
+6. **ทดสอบ Export CSV:** ทดสอบดาวน์โหลดไฟล์ประวัติการเบิกใช้สารเคมี
+
+---

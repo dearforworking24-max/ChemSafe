@@ -1,14 +1,11 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
 import "./globals.css";
-import Navbar from "@/components/Navbar";
-import AIChatbot from "@/components/AIChatbot"; //  1. นำเข้าแชทบอทมาที่นี่
-
-const inter = Inter({ subsets: ["latin"] });
+import AppShell from "@/components/AppShell";
+import { ThemeProvider } from "@/components/ThemeProvider";
 
 export const metadata: Metadata = {
-  title: "ChemSafe - ระบบจัดการความปลอดภัยสารเคมี",
-  description: "ระบบค้นหา จัดการ และตรวจสอบความเข้ากันได้ของสารเคมี",
+  title: "ChemSafe - ระบบจัดการคลังสารเคมีและความปลอดภัยห้องปฏิบัติการ",
+  description: "ระบบบริหารจัดการคลังสารเคมี การเบิกจ่าย และตรวจสอบความปลอดภัยห้องปฏิบัติการตามมาตรฐาน GHS",
 };
 
 export default function RootLayout({
@@ -17,13 +14,21 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="th">
-      <body className={inter.className}>
-        <Navbar />
-        {children}
-        
-        <AIChatbot /> {/*  2. เรียกใช้แชทบอทตรงนี้  */}
-        
+    <html lang="th" className="dark" suppressHydrationWarning>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&display=swap"
+          rel="stylesheet"
+        />
+      </head>
+      <body className="antialiased">
+        <ThemeProvider>
+          <AppShell>
+            {children}
+          </AppShell>
+        </ThemeProvider>
       </body>
     </html>
   );

@@ -1,0 +1,46 @@
+# แผนปรับปรุง UX/UI: Modern Left Sidebar + RBAC Strict Isolation & Helpdesk
+
+## 1. วัตถุประสงค์ (Goal)
+แก้ปัญหาเมนูด้านบนล้นจอ (Horizontal Scrollbar) และลดความสับสนของผู้ใช้งาน โดยการ:
+1. **เปลี่ยนสถาปัตยกรรมนำทางเป็น Sidebar ด้านซ้าย (Modern Left Sidebar Navigation + Top Header):** ตามมาตรฐานระบบ Enterprise คล้าย Notion/Linear/Stripe สะอาดตา รองรับ Mobile Responsive
+2. **ระบบแยกเมนูตามสิทธิ์อย่างเด็ดขาด (Strict Role-Based Access Control UI):**
+   - 🎓 **Student / นักศึกษา:** แสดงเฉพาะค้นหาสารเคมี, ส่งคำขอเบิกสาร, ประวัติการเบิกของตนเอง, และแจ้งขอความช่วยเหลือ
+   - 👩‍🔬 **Staff / เจ้าหน้าที่:** แสดงเฉพาะคลังสารเคมีในแล็บที่รับผิดชอบ, ระบบอนุมัติและจ่ายสารเคมี, สแกน QR, และ **"สามารถสร้างห้องแล็บใหม่ได้ด้วยตนเอง"**
+   - 👑 **Superadmin / ผู้ดูแลระบบ:** ศูนย์ควบคุมหลังบ้าน, จัดการและแก้ไขห้องแล็บทั้งหมด (รวมถึงแล็บที่สตาฟสร้าง), แต่งตั้งสิทธิ์ผู้ใช้, ประวัติ Audit Trail, และ **"ศูนย์ให้ความช่วยเหลือผู้ใช้งาน (Helpdesk / Support Tickets)"**
+   - 👤 **Guest / ผู้เยี่ยมชม:** แสดงเฉพาะหน้าสืบค้นสาธารณะ, การตรวจ Matrix, และปุ่มเข้าสู่ระบบ/สมัครสมาชิก
+3. **ฟังก์ชันที่เพิ่มตามคำขอของผู้ใช้:**
+   - **Staff Create Lab:** สตาฟสามารถสร้างห้องปฏิบัติการ/จุดจัดเก็บใหม่ได้ และจะถูกผูกเป็นผู้ดูแลแล็บนั้นทันที
+   - **Admin Edit & Governance:** แอดมินสามารถเข้ามาแก้ไข, เปลี่ยนชื่อ, โอนย้ายเจ้าหน้าที่ หรือระงับแล็บที่สตาฟสร้างได้
+   - **Helpdesk & Support System:** ผู้ใช้งานสามารถส่งคำขอความช่วยเหลือ/แจ้งปัญหา และ Superadmin สามารถเข้ามาจัดการช่วยเหลือได้จากหลังบ้าน
+
+---
+
+## 2. โครงสร้างไฟล์ที่จะปรับปรุงและสร้างใหม่ (Proposed Changes)
+
+### Navigation & Layout Layer
+- **[NEW] `components/Sidebar.tsx`**: Left Sidebar Navigation พร้อมแยก Category เมนูตาม Role (Student, Staff, Superadmin, Public) พร้อม User Profile Pill และตัวสลับแล็บ
+- **[NEW] `components/Header.tsx`**: Top Bar เรียบหรู แสดง Breadcrumb, Active Lab Badge, การแจ้งเตือนสถานะ และปุ่มขยาย/ย่อเมนูบนมือถือ
+- **[MODIFY] `app/layout.tsx`**: ปรับ Layout ให้ครอบด้วย Shell Component รองรับ Sidebar ด้านซ้าย
+- **[DELETE/REPLACE] `components/Navbar.tsx`**: ย้ายตรรกะเดิมไปเป็น Sidebar + Header ที่แยกสิทธิ์ 100%
+
+### Features & Pages Layer
+- **[MODIFY] `lib/supabase.ts` & `lib/multi-lab-engine.ts`**: 
+  - เพิ่มฟังก์ชัน `createLabByStaff(labData, staffUserId)` ให้สตาฟสร้างแล็บได้และผูกสิทธิ์ทันที
+  - เพิ่มฟังก์ชัน `editLabByAdmin(labId, updateData)` ให้แอดมินแก้ไขแล็บได้
+  - เพิ่มระบบ Support Tickets (`getTickets`, `createTicket`, `updateTicketStatus`)
+- **[MODIFY] `app/admin/page.tsx`**: เพิ่มปุ่มและ Modal "สร้างห้องแล็บใหม่ (Create Laboratory)" ให้เจ้าหน้าที่
+- **[MODIFY] `app/superadmin/page.tsx`**: เพิ่มแท็บจัดการห้องแล็บ (แก้ไขชื่อ, รหัส, เพิ่มลดสตาฟ) และแท็บศูนย์ช่วยเหลือ Helpdesk
+- **[NEW] `app/help/page.tsx`**: หน้าศูนย์ช่วยเหลือและแจ้งปัญหาสำหรับนักศึกษา/เจ้าหน้าที่ เพื่อส่งเรื่องให้แอดมินดูแล
+
+---
+
+## 3. แผนการทดสอบ (Verification Plan)
+1. **ทดสอบ Login แบบ Role Isolation:**
+   - เข้าด้วย Student (`student.suda@university.edu`): ตรวจสอบว่า Sidebar แสดงเฉพาะเมนูของนักศึกษา ไม่มีปุ่ม Staff หรือ Superadmin ปรากฏ
+   - เข้าด้วย Staff (`staff.somchai@chemsafe.com`): ตรวจสอบว่ามีเมนูคลังของฉัน, อนุมัติเบิกสาร, และปุ่มสร้างห้องแล็บใหม่
+   - เข้าด้วย Superadmin (`superadmin@chemsafe.com`): ตรวจสอบว่ามีเมนูหลังบ้าน, จัดการผู้ใช้, จัดการแล็บ และ Helpdesk
+2. **ทดสอบ Staff สร้างแล็บใหม่:**
+   - Staff สร้างห้องแล็บ `LAB-PHY-99` -> ตรวจสอบว่าห้องแล็บถูกเพิ่มเข้าในระบบ และสตาฟคนนั้นมีชื่อเป็นผู้ดูแลแล็บทันที
+   - Superadmin เข้าไปหน้า `/superadmin` -> ตรวจสอบว่าเห็นแล็บใหม่ที่สตาฟสร้าง และสามารถกดแก้ไขข้อมูลได้
+3. **ทดสอบความ Responsive & No Overflow:**
+   - ตรวจสอบว่าแถบเลื่อนแนวนอน (Horizontal Scrollbar) หายไป 100% ทั้งบน Desktop และ Mobile

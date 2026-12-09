@@ -1,0 +1,77 @@
+import { ChemicalItem } from '../chemical-engine';
+export type { ChemicalItem };
+
+export type UserRole = 'superadmin' | 'staff' | 'student' | 'guest';
+export type UserStatus = 'active' | 'pending' | 'suspended';
+export type RequisitionStatus = 'pending' | 'approved' | 'rejected' | 'dispensed';
+
+export interface UserAccount {
+  id: string;
+  email: string;
+  password_hash: string;
+  salt: string;
+  full_name: string;
+  role: UserRole;
+  status: UserStatus;
+  student_staff_id: string;
+  department: string;
+  phone?: string;
+  assigned_lab_ids?: string[];
+  created_at: string;
+}
+
+export interface Laboratory {
+  id: string;
+  lab_code: string;
+  name_th: string;
+  name_en: string;
+  building: string;
+  room_number: string;
+  department: string;
+  description: string;
+  is_active: boolean;
+  passcode?: string;
+}
+
+export interface RequisitionItem {
+  id: string;
+  requisition_no: string;
+  requester_id: string;
+  requester_name: string;
+  requester_email: string;
+  lab_id: string;
+  lab_name: string;
+  chemical_id: string;
+  chemical_name: string;
+  chemical_formula: string;
+  amount_requested: number;
+  unit: string;
+  purpose: string;
+  status: RequisitionStatus;
+  approved_by?: string;
+  rejection_reason?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export type TicketCategory = 'chemical_request' | 'safety_hazard' | 'lab_access' | 'system_issue' | 'other';
+export type TicketStatus = 'open' | 'in_progress' | 'resolved';
+
+export interface SupportTicket {
+  id: string;
+  ticket_no: string;
+  user_id: string;
+  user_name: string;
+  user_email: string;
+  user_role: UserRole;
+  lab_id?: string;
+  lab_name?: string;
+  category: TicketCategory;
+  subject: string;
+  message: string;
+  status: TicketStatus;
+  admin_response?: string;
+  responded_by?: string;
+  created_at: string;
+  updated_at?: string;
+}
