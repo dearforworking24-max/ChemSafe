@@ -1,0 +1,85 @@
+# 🚀 Implementation Plan: RESTful API Architecture & Systematic File Storage
+
+ยกระดับสถาปัตยกรรมระบบ ChemSafe ให้มี Backend REST API ที่เป็นระบบ ครบวงจร และระบบจัดเก็บไฟล์รูปภาพ/เอกสาร (File & Image Management) ที่รองรับทั้งการทำงานแบบ Local และ Cloud Supabase Storage
+
+---
+
+## 🎯 วัตถุประสงค์ (Objectives)
+
+1. **สร้างชุด Backend RESTful API Routes (`app/api/...`)**:
+   - เพื่อให้สถาปัตยกรรมระบบครบเครื่องทั้ง Frontend + Backend API + Database สามารถใช้เขียนในเล่มรายงานโครงงานปริญญานิพนธ์ (บทที่ 3-4) และนำเสนอต่ออาจารย์กรรมการสอบได้อย่างสมบูรณ์แบบ
+2. **ระบบจัดเก็บไฟล์และรูปภาพอย่างเป็นระบบ (Systematic File & Image Storage)**:
+   - จัดหมวดหมู่ไฟล์แยกโฟลเดอร์ชัดเจน:
+     - `/uploads/chemicals/` (รูปขวดสารเคมี, โครงสร้าง 2D)
+     - `/uploads/sds/` (เอกสาร Safety Data Sheet PDF)
+     - `/uploads/labs/` (รูปห้องปฏิบัติการ, แผนผัง Floorplan)
+     - `/uploads/avatars/` (รูปโปรไฟล์ผู้ใช้งาน)
+   - รองรับการอัปโหลดไฟล์ทั้งบันทึกลง Local Storage ของเซิร์ฟเวอร์ และเชื่อมต่อ Supabase Storage Bucket
+   - ตรวจสอบความปลอดภัยของไฟล์ (MIME Type Verification, File Size Quota, Sanitize Filename ป้องกันชื่อซ้ำ)
+
+---
+
+## 🏗️ โครงสร้างการเปลี่ยนแปลง (Proposed Changes)
+
+### 1. ชุดไฟล์ RESTful API Endpoints (`app/api/`)
+
+#### [NEW] [app/api/upload/route.ts](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/api/upload/route.ts)
+- รับไฟล์ผ่าน `FormData` (Multipart)
+- ตรวจสอบประเภทไฟล์: รูปภาพ (`image/jpeg`, `image/png`, `image/webp`) และเอกสาร (`application/pdf`)
+- รองรับการแบ่งหมวดหมู่ (`category: chemicals | sds | labs | avatars`)
+- บันทึกไฟล์ลง `public/uploads/{category}/` พร้อมตั้งชื่อด้วย Timestamp + UUID ป้องกันชื่อซ้ำ
+- คืนค่า URL สาธารณะของไฟล์ พร้อม Metadata (ขนาดไฟล์, MIME type, ชื่อเดิม)
+
+#### [NEW] [app/api/chemicals/route.ts](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/api/chemicals/route.ts)
+- **`GET /api/chemicals`**: ดึงรายการสารเคมี (รองรับ Query: `?lab_id=...&search=...&risk_level=...`)
+- **`POST /api/chemicals`**: เพิ่มสารเคมีเข้าคลัง พร้อมรองรับการแนบ URL รูปขวดสาร และไฟล์ SDS PDF
+- **`PATCH /api/chemicals`**: อัปเดตข้อมูลสาร หรือคำสั่ง **Quick Stock** (`{ action: 'restock' | 'deduct', amount, userEmail, purpose }`) พร้อมบันทึกประวัติลง Audit Trail
+- **`DELETE /api/chemicals?id=...`**: ลบสารเคมีออกจากระบบ
+
+#### [NEW] [app/api/requisitions/route.ts](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/api/requisitions/route.ts)
+- **`GET /api/requisitions`**: ดึงรายการคำขอเบิกสารเคมี (กรองตาม `lab_id`, `status`, หรือ `user_email`)
+- **`POST /api/requisitions`**: นักวิจัย/นักศึกษายื่นคำขอเบิกสารเคมีออนไลน์
+- **`PATCH /api/requisitions`**: เจ้าหน้าที่แล็บ (Staff) จัดการคำขอ: อนุมัติ (`approved`), ปฏิเสธ (`rejected`), หรือจ่ายสารพร้อมตัดสต๊อกจริง (`dispensed`)
+
+#### [NEW] [app/api/labs/route.ts](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/api/labs/route.ts)
+- **`GET /api/labs`**: ดึงรายชื่อห้องปฏิบัติการทั้งหมด พร้อมสมาชิกและเจ้าหน้าที่ดูแล
+- **`POST /api/labs`**: สร้างห้องปฏิบัติการใหม่
+- **`PATCH /api/labs`**: แก้ไขข้อมูลห้องแล็บ
+- **`DELETE /api/labs?id=...`**: ปิดใช้งานหรือลบห้องแล็บ
+
+#### [NEW] [app/api/auth/route.ts](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/app/api/auth/route.ts)
+- **`POST /api/auth`**: ดำเนินการเกี่ยวกับ Authentication (Login ตรวจสอบ Salted SHA-256, Register บันทึกผู้ใช้และผูกห้องแล็บ, Update Role)
+
+---
+
+### 2. ระบบจัดเก็บไฟล์และ UI Component (`components/`)
+
+#### [NEW] [components/FileUpload.tsx](file:///c:/Users/NongDear/Documents/งาน/RSU/ChemSafe/ChemSafe/components/FileUpload.tsx)
+- คอมโพเนนต์อัปโหลดไฟล์สไตล์ Enterprise:
+  - Drag & Drop หรือกดเลือกไฟล์
+  - แสดงตัวอย่างรูปภาพ (Image Preview) ทันทีหลังเลือก
+  - แสดงชื่อไฟล์ ขนาดไฟล์ และสถานะอัปโหลด
+  - รองรับการระบุประเภทไฟล์ (เช่น เฉพาะรูปภาพ หรือ เอกสาร PDF สำหรับ SDS)
+  - เชื่อมต่อกับ `/api/upload` โดยอัตโนมัติ
+
+#### [NEW] โฟลเดอร์เก็บไฟล์มาตรฐาน (`public/uploads/`)
+- `public/uploads/chemicals/`
+- `public/uploads/sds/`
+- `public/uploads/labs/`
+- `public/uploads/avatars/`
+
+---
+
+## 🧪 แผนการตรวจสอบ (Verification Plan)
+
+### Automated Build & Types Verification
+- รัน `npm run build` ใน `ChemSafe/ChemSafe` เพื่อตรวจสอบว่า Route Handlers ทุกตัวใน `app/api/...` คอมไพล์ผ่าน 100%
+
+### Functional Testing
+1. **ทดสอบ API Upload (`/api/upload`)**:
+   - ทดสอบส่งรูปภาพ และไฟล์เอกสาร PDF
+   - ตรวจสอบว่าไฟล์ถูกจัดเก็บใน `public/uploads/...` อย่างถูกต้องและเปิดดูผ่าน URL ได้
+2. **ทดสอบ API Chemicals (`/api/chemicals`)**:
+   - ทดสอบเรียก `GET`, `POST`, และ `PATCH` เติมของ/ตัดสต๊อก
+3. **ทดสอบ API Requisitions (`/api/requisitions`)**:
+   - ทดสอบสร้างคำขอเบิก และกดอนุมัติ/จ่ายสาร

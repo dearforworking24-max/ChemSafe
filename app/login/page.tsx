@@ -1,116 +1,218 @@
 "use client";
 
 import { useState } from 'react';
-import { User, Eye, EyeOff, ArrowLeft, ShieldAlert } from 'lucide-react';
+import { hybridDB } from '@/lib/supabase';
+import { Beaker, User, Lock, ArrowRight, ShieldCheck, School, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 export default function LoginPage() {
+  const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setError(null);
     setIsLoading(true);
-    
-    // จำลองการล็อกอินของผู้ใช้ทั่วไป
-    setTimeout(() => {
-      if (email && password) {
-        // สมมติว่าล็อกอินผ่าน บันทึก state เป็น user
-        localStorage.setItem('chemSafeUser', JSON.stringify({ role: 'user', email }));
-        window.location.href = '/'; // กลับหน้าแรก
+
+    try {
+      const res = await hybridDB.loginUser(email.trim(), password);
+      if (!res.success || !res.user) {
+        setError(res.message || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+        setIsLoading(false);
+        return;
       }
+
+      // Set active lab to user's assigned lab
+      if (res.user.assigned_lab_ids && res.user.assigned_lab_ids.length > 0) {
+        hybridDB.setActiveLabId(res.user.assigned_lab_ids[0]);
+      }
+
+      // Redirect based on role
+      const targetUrl = res.user.role === 'superadmin' ? '/superadmin' : (res.user.role === 'staff' ? '/admin' : '/requisitions');
+      router.push(targetUrl);
+      setTimeout(() => {
+        window.location.href = targetUrl;
+      }, 150);
+    } catch (err: any) {
+      setError(err.message || 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ');
       setIsLoading(false);
-    }, 1000);
+    }
+  };
+
+  const handleQuickDemoLogin = async (demoEmail: string, demoPass: string) => {
+    setEmail(demoEmail);
+    setPassword(demoPass);
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const res = await hybridDB.loginUser(demoEmail, demoPass);
+      if (res.success && res.user) {
+        if (res.user.assigned_lab_ids && res.user.assigned_lab_ids.length > 0) {
+          hybridDB.setActiveLabId(res.user.assigned_lab_ids[0]);
+        }
+        const targetUrl = res.user.role === 'superadmin' ? '/superadmin' : (res.user.role === 'staff' ? '/admin' : '/requisitions');
+        router.push(targetUrl);
+        setTimeout(() => {
+          window.location.href = targetUrl;
+        }, 150);
+      } else {
+        setError(res.message || 'ไม่สามารถเข้าสู่ระบบด้วยบัญชีนี้ได้');
+        setIsLoading(false);
+      }
+    } catch (e: any) {
+      setError(e.message || 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ');
+      setIsLoading(false);
+    }
   };
 
   return (
-    <main className="min-h-screen bg-[#050505] flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Background Effect */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-emerald-900/10 blur-[100px] rounded-full pointer-events-none"></div>
+    <main className="min-h-screen text-slate-800 dark:text-slate-200 p-4 flex items-center justify-center relative overflow-hidden py-12">
+      
+      {/* Glow Effect */}
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-emerald-500/10 dark:bg-emerald-950/20 blur-[140px] rounded-full pointer-events-none"></div>
 
-      <div className="w-full max-w-md bg-[#0a0a0a] border border-slate-800 rounded-2xl p-8 relative z-10 shadow-2xl">
+      <div className="w-full max-w-lg bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 md:p-10 shadow-2xl relative z-10">
         
         {/* Header */}
-        <div className="flex flex-col items-center mb-8">
-          <div className="w-12 h-12 bg-slate-800 rounded-xl flex items-center justify-center mb-4 border border-slate-700">
-            <User size={24} className="text-emerald-500" />
+        <div className="text-center mb-8">
+          <div className="w-14 h-14 bg-gradient-to-tr from-emerald-600 to-teal-500 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-emerald-600/25">
+            <Beaker size={28} className="text-white" />
           </div>
-          <h1 className="text-2xl font-bold text-white mb-2">เข้าสู่ระบบ</h1>
-          <p className="text-sm text-slate-400">สำหรับนักวิจัยและเจ้าหน้าที่ห้องปฏิบัติการ</p>
+          <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white">เข้าสู่ระบบ ChemSafe</h1>
+          <p className="text-slate-600 dark:text-slate-400 text-xs md:text-sm mt-1">
+            ระบบความปลอดภัยและบริหารคลังสารเคมีอัจฉริยะ (RBAC Enterprise)
+          </p>
         </div>
 
-        {/* Form */}
-        <form onSubmit={handleLogin} className="space-y-5 mb-6">
+        {/* Quick Demo Credentials Panel */}
+        <div className="mb-6 bg-slate-50 dark:bg-[#111] border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+          <p className="text-xs text-amber-600 dark:text-amber-400 font-bold mb-2 uppercase tracking-wider flex items-center gap-1.5">
+            ⚡ บัญชีทดสอบด่วน (Local Seed Accounts):
+          </p>
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between bg-white dark:bg-black/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <div>
+                <strong className="text-purple-700 dark:text-purple-300 block font-semibold">👑 Superadmin</strong>
+                <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">superadmin@chemsafe.com / admin123</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleQuickDemoLogin('superadmin@chemsafe.com', 'admin123')}
+                className="bg-purple-100 dark:bg-purple-950/60 hover:bg-purple-200 dark:hover:bg-purple-900 text-purple-800 dark:text-purple-200 border border-purple-300 dark:border-purple-700 px-3 py-1 rounded-lg text-xs font-bold transition-all"
+              >
+                เข้าสู่ระบบ
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between bg-white dark:bg-black/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <div>
+                <strong className="text-emerald-700 dark:text-emerald-300 block font-semibold">👩‍🔬 Staff 1 (ดูแล 2 แล็บ)</strong>
+                <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">staff.somchai@chemsafe.com / staff123</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleQuickDemoLogin('staff.somchai@chemsafe.com', 'staff123')}
+                className="bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 px-3 py-1 rounded-lg text-xs font-bold transition-all"
+              >
+                เข้าสู่ระบบ
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between bg-white dark:bg-black/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <div>
+                <strong className="text-blue-700 dark:text-blue-300 block font-semibold">🧪 Researcher / User (ผู้วิจัย)</strong>
+                <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">student.suda@university.edu / student123</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleQuickDemoLogin('student.suda@university.edu', 'student123')}
+                className="bg-blue-100 dark:bg-blue-950/60 hover:bg-blue-200 dark:hover:bg-blue-900 text-blue-800 dark:text-blue-200 border border-blue-300 dark:border-blue-700 px-3 py-1 rounded-lg text-xs font-bold transition-all"
+              >
+                เข้าสู่ระบบ
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Login Form */}
+        <form onSubmit={handleLogin} className="space-y-4">
+          
           {error && (
-            <div className="bg-red-950/50 border border-red-900 text-red-500 text-sm px-4 py-3 rounded-xl text-center">
-              {error}
+            <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/80 p-3.5 rounded-xl text-red-600 dark:text-red-300 text-xs flex items-center gap-2">
+              <AlertCircle size={16} className="shrink-0" />
+              <span>{error}</span>
             </div>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">อีเมล</label>
-            <input 
-              type="email" 
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">อีเมลผู้ใช้งาน (Email)</label>
+            <input
+              type="email"
+              required
+              placeholder="user@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="user@university.edu" 
-              className="w-full bg-[#111] border border-slate-800 rounded-xl py-3 px-4 text-slate-200 focus:outline-none focus:border-emerald-600 transition-colors"
-              required
+              className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 shadow-sm"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">รหัสผ่าน</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">รหัสผ่าน</label>
             <div className="relative">
-              <input 
-                type={showPassword ? "text" : "password"} 
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••" 
-                className="w-full bg-[#111] border border-slate-800 rounded-xl py-3 pl-4 pr-12 text-slate-200 focus:outline-none focus:border-emerald-600 transition-colors"
-                required
+                className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 pr-10 shadow-sm"
               />
-              <button 
+              <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
               >
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
           </div>
 
-          <button 
+          <button
             type="submit"
-            disabled={isLoading || !email || !password}
-            className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white py-3.5 rounded-xl font-medium transition-colors mt-2"
+            disabled={isLoading}
+            className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold py-3.5 rounded-xl transition-all shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 mt-2"
           >
-            {isLoading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบ'}
+            {isLoading ? (
+              <>
+                <Loader2 className="animate-spin" size={18} />
+                กำลังตรวจสอบรหัสผ่าน...
+              </>
+            ) : (
+              <>
+                <ShieldCheck size={18} /> เข้าสู่ระบบ
+              </>
+            )}
           </button>
+
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <Link href="/" className="hover:text-slate-800 dark:hover:text-white">
+              ← กลับหน้าแรก
+            </Link>
+            <div>
+              ยังไม่มีบัญชี?{' '}
+              <Link href="/register" className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline">
+                ลงทะเบียนใหม่
+              </Link>
+            </div>
+          </div>
+
         </form>
-
-        <div className="text-center mb-6">
-          <Link href="/" className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200 transition-colors">
-            <ArrowLeft size={16} />
-            กลับไปหน้าหลัก
-          </Link>
-        </div>
-
-        {/* โซนแยกสำหรับ Admin */}
-        <div className="pt-6 border-t border-slate-800/80 text-center">
-          <p className="text-xs text-slate-500 mb-3">สำหรับเจ้าหน้าที่ดูแลระบบ (Admin)</p>
-          <Link 
-            href="/admin/login" 
-            className="inline-flex items-center gap-2 text-sm text-slate-300 bg-[#111] hover:bg-slate-800 border border-slate-800 hover:border-slate-700 py-2 px-4 rounded-lg transition-all"
-          >
-            <ShieldAlert size={16} className="text-green-500" />
-            เข้าสู่ระบบ
-          </Link>
-        </div>
 
       </div>
     </main>
