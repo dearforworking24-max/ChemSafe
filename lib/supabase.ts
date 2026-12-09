@@ -13,6 +13,7 @@ import {
   hashPassword,
   UserRole,
   UserStatus,
+  buildStarterChemicalsForLab,
 } from './multi-lab-engine';
 import { ChemicalItem } from './chemical-engine';
 
@@ -112,12 +113,14 @@ const USAGE_LOGS_KEY = 'chemsafe_enterprise_usage_logs';
 const ACTIVE_LAB_KEY = 'chemsafe_active_lab_id';
 const TICKETS_KEY = 'chemsafe_enterprise_tickets';
 const SEED_VERSION_KEY = 'chemsafe_seed_version';
-const CURRENT_SEED_VERSION = '2026-v4-clean';
+const CURRENT_SEED_VERSION = '2026-v5-org-templates';
 
 function ensureCleanLocalCatalog(): void {
   if (typeof window === 'undefined' || !isMockDatabaseMode()) return;
   try {
     if (localStorage.getItem(SEED_VERSION_KEY) !== CURRENT_SEED_VERSION) {
+      localStorage.setItem(LABS_KEY, JSON.stringify(SEED_LABS));
+      localStorage.setItem(USERS_KEY, JSON.stringify(SEED_USERS));
       localStorage.setItem(CHEMICALS_KEY, JSON.stringify(BIG_CHEMICAL_CATALOG));
       localStorage.removeItem('chemSafe_local_users');
       localStorage.setItem(SEED_VERSION_KEY, CURRENT_SEED_VERSION);
@@ -143,6 +146,7 @@ export const hybridDB = {
     }
 
     if (typeof window !== 'undefined') {
+      ensureCleanLocalCatalog();
       const saved = localStorage.getItem(LABS_KEY);
       if (saved) {
         try {
@@ -157,13 +161,22 @@ export const hybridDB = {
   async addLab(lab: Omit<Laboratory, 'id' | 'is_active'> & { is_active?: boolean }): Promise<Laboratory> {
     const newLab: Laboratory = {
       ...lab,
-      id: `lab-${Date.now()}`,
+      organization: lab.organization?.trim() || 'ไม่ระบุองค์กร / มหาวิทยาลัย',
+      id: `lab-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       is_active: lab.is_active ?? true,
     };
 
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('laboratories').insert([newLab]);
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.message.includes('organization')) {
+          const { organization: _org, ...fallbackLab } = newLab;
+          const retry = await supabase.from('laboratories').insert([fallbackLab]);
+          if (retry.error) throw new Error(retry.error.message);
+          return newLab;
+        }
+        throw new Error(error.message);
+      }
       return newLab;
     }
 
@@ -175,26 +188,56 @@ export const hybridDB = {
     return newLab;
   },
 
-  async createLabByStaff(
-    lab: Omit<Laboratory, 'id' | 'is_active'> & { is_active?: boolean },
-    staffUserId?: string
-  ): Promise<Laboratory> {
-    const created = await this.addLab(lab);
+  async createLabFromTemplate(params: {
+    lab: Omit<Laboratory, 'id' | 'is_active'> & { is_active?: boolean };
+    templateId?: string;
+    ownerUserId?: string;
+  }): Promise<{ lab: Laboratory; seededCount: number }> {
+    const created = await this.addLab(params.lab);
     this.setActiveLabId(created.id);
 
-    if (staffUserId) {
+    const starterChemicals = buildStarterChemicalsForLab(created.id, params.templateId);
+
+    if (starterChemicals.length > 0) {
+      if (getDatabaseMode() === 'cloud') {
+        const { error } = await supabase.from('chemicals').insert(starterChemicals);
+        if (error) {
+          console.error('Supabase starter template chemicals insert error:', error.message);
+        }
+      } else {
+        const existingChems = await this.getChemicals();
+        const updatedChems = [...starterChemicals, ...existingChems];
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(CHEMICALS_KEY, JSON.stringify(updatedChems));
+        }
+      }
+    }
+
+    if (params.ownerUserId) {
       const users = await this.getUsers();
-      const staffUser = users.find(u => u.id === staffUserId);
-      if (staffUser && staffUser.role === 'staff') {
-        const mergedLabs = Array.from(new Set([...(staffUser.assigned_lab_ids || []), created.id]));
-        await this.updateUserRole(staffUser.id, 'staff', mergedLabs);
+      const ownerUser = users.find(u => u.id === params.ownerUserId);
+      if (ownerUser && ownerUser.role === 'staff') {
+        const mergedLabs = Array.from(new Set([...(ownerUser.assigned_lab_ids || []), created.id]));
+        await this.updateUserRole(ownerUser.id, 'staff', mergedLabs);
+        if (!ownerUser.organization && created.organization) {
+          try {
+            await this.updateUserProfile(ownerUser.id, ownerUser.email, { organization: created.organization });
+          } catch (e) {}
+        }
         if (typeof window !== 'undefined') {
           const raw = localStorage.getItem('chemSafeUser');
           if (raw) {
             try {
               const parsed = JSON.parse(raw);
-              if (parsed.id === staffUser.id) {
-                localStorage.setItem('chemSafeUser', JSON.stringify({ ...parsed, assigned_lab_ids: mergedLabs }));
+              if (parsed.id === ownerUser.id) {
+                localStorage.setItem(
+                  'chemSafeUser',
+                  JSON.stringify({
+                    ...parsed,
+                    assigned_lab_ids: mergedLabs,
+                    organization: parsed.organization || created.organization || '',
+                  })
+                );
               }
             } catch (e) {}
           }
@@ -202,13 +245,54 @@ export const hybridDB = {
       }
     }
 
-    return created;
+    return { lab: created, seededCount: starterChemicals.length };
+  },
+
+  async applyTemplateToLab(labId: string, templateId: string): Promise<number> {
+    if (!labId || !templateId || templateId === 'tpl-blank') return 0;
+    const currentLabChemicals = await this.getChemicals(labId);
+    const existingCas = new Set(currentLabChemicals.map(c => c.cas_number).filter(Boolean));
+    const toInsert = buildStarterChemicalsForLab(labId, templateId, existingCas);
+    if (toInsert.length === 0) return 0;
+
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('chemicals').insert(toInsert);
+      if (error) throw new Error(error.message);
+      return toInsert.length;
+    }
+
+    const allChems = await this.getChemicals();
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(CHEMICALS_KEY, JSON.stringify([...toInsert, ...allChems]));
+    }
+    return toInsert.length;
+  },
+
+  async createLabByStaff(
+    lab: Omit<Laboratory, 'id' | 'is_active'> & { is_active?: boolean },
+    staffUserId?: string,
+    templateId?: string
+  ): Promise<Laboratory> {
+    const res = await this.createLabFromTemplate({
+      lab,
+      templateId,
+      ownerUserId: staffUserId,
+    });
+    return res.lab;
   },
 
   async updateLab(labId: string, updates: Partial<Laboratory>): Promise<void> {
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('laboratories').update(updates).eq('id', labId);
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.message.includes('organization')) {
+          const { organization: _org, ...fallbackUpdates } = updates;
+          const retry = await supabase.from('laboratories').update(fallbackUpdates).eq('id', labId);
+          if (retry.error) throw new Error(retry.error.message);
+          return;
+        }
+        throw new Error(error.message);
+      }
       return;
     }
 
@@ -286,6 +370,7 @@ export const hybridDB = {
     lab_ids: string[];
     temp_password: string;
     student_staff_id?: string;
+    organization?: string;
     department?: string;
   }): Promise<{
     success: boolean;
@@ -328,6 +413,7 @@ export const hybridDB = {
       role: params.role,
       status: 'active',
       student_staff_id: params.student_staff_id?.trim() || '',
+      organization: params.organization?.trim() || '',
       department: params.department?.trim() || '',
       phone: '',
       assigned_lab_ids: params.lab_ids,
@@ -338,7 +424,15 @@ export const hybridDB = {
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('users').insert([newUser]);
       if (error) {
-        return { success: false, message: `ไม่สามารถสร้างบัญชีได้: ${error.message}` };
+        if (error.message.includes('organization')) {
+          const { organization: _org, ...fallbackUser } = newUser;
+          const retry = await supabase.from('users').insert([fallbackUser]);
+          if (retry.error) {
+            return { success: false, message: `ไม่สามารถสร้างบัญชีได้: ${retry.error.message}` };
+          }
+        } else {
+          return { success: false, message: `ไม่สามารถสร้างบัญชีได้: ${error.message}` };
+        }
       }
       if (params.lab_ids.length > 0) {
         const members = params.lab_ids.map(labId => ({
@@ -445,6 +539,7 @@ export const hybridDB = {
           full_name: user.full_name,
           role: user.role,
           student_staff_id: user.student_staff_id || '',
+          organization: user.organization || '',
           department: user.department || '',
           phone: user.phone || '',
           assigned_lab_ids: user.assigned_lab_ids || [],
@@ -514,13 +609,30 @@ export const hybridDB = {
     updates: Partial<
       Pick<
         UserAccount,
-        'full_name' | 'student_staff_id' | 'department' | 'phone' | 'password_hash' | 'salt' | 'must_change_password'
+        | 'full_name'
+        | 'student_staff_id'
+        | 'organization'
+        | 'department'
+        | 'phone'
+        | 'password_hash'
+        | 'salt'
+        | 'must_change_password'
       >
     >
   ): Promise<void> {
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('users').update(updates).eq('id', userId);
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.message.includes('organization')) {
+          const { organization: _org, ...fallbackUpdates } = updates;
+          if (Object.keys(fallbackUpdates).length > 0) {
+            const retry = await supabase.from('users').update(fallbackUpdates).eq('id', userId);
+            if (retry.error) throw new Error(retry.error.message);
+          }
+        } else {
+          throw new Error(error.message);
+        }
+      }
     } else {
       const users = await this.getUsers();
       const updated = users.map(u =>

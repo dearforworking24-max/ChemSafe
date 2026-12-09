@@ -14,6 +14,7 @@ import Link from 'next/link';
 import UsageLogTable from '@/components/UsageLogTable';
 import MasterChemicalPickerModal from '@/components/MasterChemicalPickerModal';
 import LabMembersManager from '@/components/LabMembersManager';
+import LabTemplateWizardModal from '@/components/LabTemplateWizardModal';
 
 export default function AdminDashboard() {
   const router = useRouter();
@@ -25,6 +26,7 @@ export default function AdminDashboard() {
   const [hasNoAssignedLab, setHasNoAssignedLab] = useState(false);
 
   const [labs, setLabs] = useState<Laboratory[]>([]);
+  const [allSystemLabs, setAllSystemLabs] = useState<Laboratory[]>([]);
   const [activeLabId, setActiveLabId] = useState<string>('lab-org-01');
   const [chemicals, setChemicals] = useState<any[]>([]);
   const [cabinetConflicts, setCabinetConflicts] = useState<StorageConflict[]>([]);
@@ -53,18 +55,9 @@ export default function AdminDashboard() {
   const [currentEditId, setCurrentEditId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Modal State for Staff Creating New Lab
+  // Modal State for Staff Creating / Editing Lab via Template Wizard
   const [isCreateLabOpen, setIsCreateLabOpen] = useState(false);
-  const [isSavingLab, setIsSavingLab] = useState(false);
-  const [newLabForm, setNewLabForm] = useState({
-    lab_code: '',
-    name_th: '',
-    name_en: '',
-    building: 'อาคารวิทยาศาสตร์ (Science Complex)',
-    room_number: '',
-    department: 'สาขาวิชาเคมี',
-    description: ''
-  });
+  const [labWizardMode, setLabWizardMode] = useState<'create' | 'edit'>('create');
 
   const [formData, setFormData] = useState({
     name_th: '',
@@ -118,6 +111,7 @@ export default function AdminDashboard() {
             const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
             if (assignedIds.length === 0) {
               setHasNoAssignedLab(true);
+              hybridDB.getLabs().then(setAllSystemLabs).catch(() => {});
               setIsLoading(false);
               return;
             }
@@ -140,37 +134,28 @@ export default function AdminDashboard() {
     }
   }, []);
 
-  const handleCreateLabSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSavingLab(true);
-    try {
-      const created = await hybridDB.createLabByStaff({
-        lab_code: newLabForm.lab_code || `LAB-${Date.now().toString().slice(-4)}`,
-        name_th: newLabForm.name_th,
-        name_en: newLabForm.name_en || newLabForm.name_th,
-        building: newLabForm.building,
-        room_number: newLabForm.room_number,
-        department: newLabForm.department,
-        description: newLabForm.description
-      }, currentUser.id);
-
-      setIsCreateLabOpen(false);
-      setNewLabForm({
-        lab_code: '',
-        name_th: '',
-        name_en: '',
-        building: 'อาคารวิทยาศาสตร์ (Science Complex)',
-        room_number: '',
-        department: 'สาขาวิชาเคมี',
-        description: ''
-      });
-      setActiveLabId(created.id);
-      loadLabAndChemicals(created.id);
-      alert(`สร้างห้องปฏิบัติการ ${created.name_th} (${created.lab_code}) สำเร็จเรียบร้อย!`);
-    } catch (err: any) {
-      alert(err.message || 'เกิดข้อผิดพลาดในการสร้างห้องแล็บ');
-    } finally {
-      setIsSavingLab(false);
+  const handleLabWizardCompleted = async (savedLab: Laboratory, seededCount: number) => {
+    setIsCreateLabOpen(false);
+    const raw = localStorage.getItem('chemSafeUser');
+    let refreshedUser = currentUser;
+    if (raw) {
+      try {
+        refreshedUser = JSON.parse(raw);
+        setCurrentUser(refreshedUser);
+      } catch (e) {}
+    }
+    setHasNoAssignedLab(false);
+    hybridDB.setActiveLabId(savedLab.id);
+    setActiveLabId(savedLab.id);
+    await loadLabAndChemicals(savedLab.id, refreshedUser);
+    if (labWizardMode === 'create') {
+      alert(
+        seededCount > 0
+          ? `สร้างห้องปฏิบัติการ ${savedLab.name_th} (${savedLab.lab_code}) พร้อมเตรียมรายการสารเคมีมาตรฐาน ${seededCount} ชนิด (ยอดตั้งต้น 0) เรียบร้อยแล้ว!`
+          : `สร้างห้องปฏิบัติการ ${savedLab.name_th} (${savedLab.lab_code}) เรียบร้อยแล้ว!`
+      );
+    } else if (seededCount > 0) {
+      alert(`บันทึกข้อมูลห้องแล็บและนำเข้าสารเคมีตั้งต้นเพิ่ม ${seededCount} ชนิดเรียบร้อยแล้ว!`);
     }
   };
 
@@ -182,6 +167,7 @@ export default function AdminDashboard() {
       hybridDB.getChemicals(labId),
       hybridDB.getRequisitions(labId)
     ]);
+    setAllSystemLabs(labsData);
 
     const permittedLabs = activeUser?.role === 'staff'
       ? labsData.filter(l => Array.isArray(activeUser.assigned_lab_ids) && activeUser.assigned_lab_ids.includes(l.id))
@@ -385,16 +371,30 @@ export default function AdminDashboard() {
 
   if (hasNoAssignedLab) {
     return (
-      <main className="min-h-[80vh] bg-[var(--bg-app)] text-[var(--text-primary)] p-6 flex items-center justify-center">
-        <div className="max-w-md w-full bg-white dark:bg-[#0e121b] border border-amber-200 dark:border-amber-800/60 rounded-3xl p-8 text-center space-y-3 shadow-lg">
-          <AlertTriangle size={40} className="text-amber-500 mx-auto" />
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white">ยังไม่ได้รับมอบหมายห้องปฏิบัติการ</h2>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            บัญชีผู้ดูแลแล็บของคุณยังไม่ได้ผูกกับห้องปฏิบัติการใด กรุณาแจ้งผู้ดูแลระบบส่วนกลาง (Admin) เพื่อกำหนดห้องแล็บที่รับผิดชอบ
-          </p>
-          <Link href="/help" className="inline-block bg-[#149b5f] hover:bg-emerald-600 text-white text-xs font-bold px-5 py-2.5 rounded-xl transition-colors">
-            ส่งคำร้องถึงผู้ดูแลระบบ
-          </Link>
+      <main className="min-h-[80vh] bg-[var(--bg-app)] text-[var(--text-primary)] p-4 md:p-8">
+        <div className="max-w-4xl mx-auto space-y-4">
+          <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800/60 rounded-2xl p-4 text-xs text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-3">
+            <div>
+              <strong>👋 ยินดีต้อนรับเจ้าของห้องปฏิบัติการ ({currentUser?.full_name})</strong>
+              <p className="text-emerald-700 dark:text-emerald-400 mt-0.5">
+                คุณสามารถเลือกเทมเพลตห้องแล็บมาตรฐานเพื่อสร้างห้องปฏิบัติการของคุณพร้อมชุดสารเคมีตั้งต้นได้เองทันที โดยไม่ต้องรอแอดมินสร้างให้
+              </p>
+            </div>
+          </div>
+
+          <LabTemplateWizardModal
+            isOpen={true}
+            inline={true}
+            mode="create"
+            defaultOrganization={currentUser?.organization || ''}
+            defaultDepartment={currentUser?.department || ''}
+            ownerUserId={currentUser?.id}
+            existingLabs={allSystemLabs}
+            onCompleted={async (createdLab, seededCount) => {
+              setLabWizardMode('create');
+              await handleLabWizardCompleted(createdLab, seededCount);
+            }}
+          />
         </div>
       </main>
     );
@@ -407,22 +407,31 @@ export default function AdminDashboard() {
       <div className="max-w-7xl mx-auto space-y-8">
         
         {/* Top Context Banner */}
-        <div className="bg-emerald-500/10 dark:bg-emerald-950/30 border border-emerald-300/80 dark:border-emerald-800/60 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-center gap-3">
+        <div className="bg-emerald-500/10 dark:bg-emerald-950/30 border border-emerald-300/80 dark:border-emerald-800/60 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start sm:items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
               <Building size={20} />
             </div>
-            <div className="text-xs">
-              <p className="font-bold text-emerald-900 dark:text-emerald-200">
-                🏢 ห้องปฏิบัติการที่กำลังจัดการ: {activeLab ? `${activeLab.lab_code} - ${activeLab.name_th} (${activeLab.room_number})` : 'กำลังโหลด...'}
-              </p>
-              <p className="text-emerald-700/90 dark:text-emerald-400/90 mt-0.5">
-                ผู้รับผิดชอบ: {currentUser?.full_name} {currentUser?.role === 'staff' ? `(สิทธิ์ดูแลเฉพาะห้องแล็บที่ได้รับมอบหมาย ${labs.length} ห้อง)` : '(สิทธิ์ผู้ดูแลระบบส่วนกลาง)'}
+            <div className="text-xs space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {activeLab?.organization && (
+                  <span className="bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300 border border-purple-300 dark:border-purple-800/70 px-2 py-0.5 rounded-md font-bold text-[11px]">
+                    🏛️ {activeLab.organization}
+                  </span>
+                )}
+                <p className="font-bold text-emerald-900 dark:text-emerald-200">
+                  {activeLab ? `${activeLab.lab_code} - ${activeLab.name_th} (${activeLab.room_number})` : 'กำลังโหลด...'}
+                </p>
+              </div>
+              <p className="text-emerald-700/90 dark:text-emerald-400/90">
+                {activeLab ? `${activeLab.building} • ${activeLab.department} • ` : ''}
+                ผู้รับผิดชอบ: {currentUser?.full_name}
               </p>
             </div>
           </div>
-          {labs.length > 1 && (
-            <div className="flex items-center gap-2 shrink-0">
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {labs.length > 1 && (
               <select
                 value={activeLabId}
                 onChange={(e) => handleLabChange(e.target.value)}
@@ -432,8 +441,32 @@ export default function AdminDashboard() {
                   <option key={l.id} value={l.id}>{l.lab_code} - {l.name_th}</option>
                 ))}
               </select>
-            </div>
-          )}
+            )}
+
+            {activeLab && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLabWizardMode('edit');
+                  setIsCreateLabOpen(true);
+                }}
+                className="bg-white dark:bg-[#0e121b] hover:bg-emerald-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 border border-emerald-300 dark:border-emerald-800 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Edit size={13} className="text-[#149b5f]" /> แก้ไขข้อมูลแล็บ
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setLabWizardMode('create');
+                setIsCreateLabOpen(true);
+              }}
+              className="bg-[#149b5f] hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+            >
+              <Sparkles size={13} /> + สร้างแล็บเพิ่ม (เทมเพลต)
+            </button>
+          </div>
         </div>
 
         {/* Section Header (Horpark Title & Action Style) */}
@@ -1202,133 +1235,18 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* MODAL: สร้างห้องแล็บใหม่ (Staff Create Lab) */}
-        {isCreateLabOpen && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-[#0b0d13] border border-slate-200 dark:border-emerald-600/60 rounded-3xl p-6 md:p-8 max-w-xl w-full shadow-2xl space-y-5 animate-in zoom-in-95 duration-200">
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 rounded-xl">
-                    <Building size={20} />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">สร้างห้องปฏิบัติการใหม่</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">สร้างแล็บ/จุดจัดเก็บใหม่ และระบบจะผูกคุณเป็นผู้ดูแลทันที</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsCreateLabOpen(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <form onSubmit={handleCreateLabSubmit} className="space-y-4 text-xs md:text-sm">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">รหัสแล็บ (Lab Code) *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="เช่น LAB-ORG-05"
-                      value={newLabForm.lab_code}
-                      onChange={(e) => setNewLabForm({ ...newLabForm, lab_code: e.target.value.toUpperCase() })}
-                      className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">หมายเลขห้อง (Room No.) *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="เช่น SC-405"
-                      value={newLabForm.room_number}
-                      onChange={(e) => setNewLabForm({ ...newLabForm, room_number: e.target.value })}
-                      className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">ชื่อห้องแล็บ (ภาษาไทย) *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="เช่น ห้องปฏิบัติการเคมีอินทรีย์ขั้นสูง"
-                    value={newLabForm.name_th}
-                    onChange={(e) => setNewLabForm({ ...newLabForm, name_th: e.target.value })}
-                    className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">ชื่อภาษาอังกฤษ (English Name)</label>
-                  <input
-                    type="text"
-                    placeholder="เช่น Advanced Organic Chemistry Lab"
-                    value={newLabForm.name_en}
-                    onChange={(e) => setNewLabForm({ ...newLabForm, name_en: e.target.value })}
-                    className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">อาคาร / สถานที่จัดเก็บ *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="เช่น อาคารวิจัย 1 หรือ คลังเคมีหลัก"
-                      value={newLabForm.building}
-                      onChange={(e) => setNewLabForm({ ...newLabForm, building: e.target.value })}
-                      className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">หน่วยงาน / แผนก (ถ้ามี)</label>
-                    <input
-                      type="text"
-                      placeholder="เช่น ฝ่ายควบคุมคุณภาพ, R&D หรือทั่วไป"
-                      value={newLabForm.department}
-                      onChange={(e) => setNewLabForm({ ...newLabForm, department: e.target.value })}
-                      className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">คำอธิบาย / วัตถุประสงค์ของห้องแล็บ</label>
-                  <textarea
-                    rows={2}
-                    placeholder="ระบุประเภทการทดลองหรือสารเคมีหลัก..."
-                    value={newLabForm.description}
-                    onChange={(e) => setNewLabForm({ ...newLabForm, description: e.target.value })}
-                    className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 resize-none"
-                  ></textarea>
-                </div>
-
-                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsCreateLabOpen(false)}
-                    className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer transition-all"
-                  >
-                    ยกเลิก
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingLab}
-                    className="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold px-6 py-2.5 rounded-xl text-xs transition-all shadow-md shadow-emerald-600/25 flex items-center gap-2 cursor-pointer"
-                  >
-                    {isSavingLab ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-                    สร้างห้องแล็บ
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+        {/* MODAL: สร้างหรือแก้ไขห้องแล็บจากเทมเพลต (Staff / Owner Lab Template Wizard) */}
+        <LabTemplateWizardModal
+          isOpen={isCreateLabOpen}
+          mode={labWizardMode}
+          editingLab={labWizardMode === 'edit' ? activeLab || null : null}
+          defaultOrganization={activeLab?.organization || currentUser?.organization || ''}
+          defaultDepartment={activeLab?.department || currentUser?.department || ''}
+          ownerUserId={currentUser?.role === 'staff' ? currentUser?.id : undefined}
+          existingLabs={allSystemLabs}
+          onClose={() => setIsCreateLabOpen(false)}
+          onCompleted={handleLabWizardCompleted}
+        />
 
         {/* MODAL: เติมของ / ลดของ (Quick Stock Adjustment) */}
         {isStockModalOpen && selectedChemForStock && (

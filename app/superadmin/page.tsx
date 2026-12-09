@@ -5,9 +5,11 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { hybridDB } from '@/lib/supabase';
 import { 
   Laboratory, UserAccount, UserRole, UserStatus, SupportTicket,
-  RequisitionItem, BIG_CHEMICAL_CATALOG, generateTempPassword
+  RequisitionItem, BIG_CHEMICAL_CATALOG, generateTempPassword,
+  LAB_TEMPLATES, getTemplateChemicals
 } from '@/lib/multi-lab-engine';
 import { ChemicalItem } from '@/lib/chemical-engine';
+import LabTemplateWizardModal from '@/components/LabTemplateWizardModal';
 import { 
   ShieldCheck, Users, Building, Plus, Edit, Trash2, 
   CheckCircle, XCircle, AlertCircle, Save, X, Loader2, 
@@ -41,20 +43,13 @@ export default function SuperadminPage() {
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLabFilter, setSelectedLabFilter] = useState('all');
+  const [selectedOrgFilter, setSelectedOrgFilter] = useState('all');
+  const [labSearchQuery, setLabSearchQuery] = useState('');
 
-  // Lab Create/Edit Modal State
+  // Lab Create/Edit Wizard Modal State
   const [isLabModalOpen, setIsLabModalOpen] = useState(false);
   const [isEditingLab, setIsEditingLab] = useState(false);
-  const [editingLabId, setEditingLabId] = useState<string | null>(null);
-  const [labFormData, setLabFormData] = useState({
-    lab_code: '',
-    name_th: '',
-    name_en: '',
-    building: 'อาคารวิทยาศาสตร์ (Science Complex)',
-    room_number: '',
-    department: 'สาขาวิชาเคมี / วิทยาการคอมพิวเตอร์',
-    description: ''
-  });
+  const [editingLabTarget, setEditingLabTarget] = useState<Laboratory | null>(null);
 
   // Assign Staff Modal State
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
@@ -65,7 +60,11 @@ export default function SuperadminPage() {
   const [isProvisionModalOpen, setIsProvisionModalOpen] = useState(false);
   const [provEmail, setProvEmail] = useState('');
   const [provName, setProvName] = useState('');
+  const [provOrg, setProvOrg] = useState('');
   const [provRole, setProvRole] = useState<'staff' | 'student'>('staff');
+  const [provLabSetupMode, setProvLabSetupMode] = useState<'self_service' | 'from_template' | 'existing'>('self_service');
+  const [provTemplateId, setProvTemplateId] = useState('tpl-organic');
+  const [provNewLabRoom, setProvNewLabRoom] = useState('SC-101');
   const [provLabIds, setProvLabIds] = useState<string[]>([]);
   const [provTempPass, setProvTempPass] = useState('');
   const [provError, setProvError] = useState<string | null>(null);
@@ -136,43 +135,14 @@ export default function SuperadminPage() {
   // Lab Management Handlers
   const handleOpenAddLab = () => {
     setIsEditingLab(false);
-    setEditingLabId(null);
-    setLabFormData({
-      lab_code: '',
-      name_th: '',
-      name_en: '',
-      building: 'อาคารวิทยาศาสตร์ (Science Complex)',
-      room_number: '',
-      department: 'สาขาวิชาเคมี / วิทยาการคอมพิวเตอร์',
-      description: ''
-    });
+    setEditingLabTarget(null);
     setIsLabModalOpen(true);
   };
 
   const handleOpenEditLab = (lab: Laboratory) => {
     setIsEditingLab(true);
-    setEditingLabId(lab.id);
-    setLabFormData({
-      lab_code: lab.lab_code,
-      name_th: lab.name_th,
-      name_en: lab.name_en,
-      building: lab.building,
-      room_number: lab.room_number,
-      department: lab.department,
-      description: lab.description
-    });
+    setEditingLabTarget(lab);
     setIsLabModalOpen(true);
-  };
-
-  const handleSaveLab = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isEditingLab && editingLabId) {
-      await hybridDB.updateLab(editingLabId, labFormData);
-    } else {
-      await hybridDB.addLab(labFormData);
-    }
-    setIsLabModalOpen(false);
-    await loadAllData();
   };
 
   const handleDeleteLab = async (labId: string, labName: string) => {
@@ -224,7 +194,11 @@ export default function SuperadminPage() {
   const handleOpenProvisionModal = () => {
     setProvEmail('');
     setProvName('');
+    setProvOrg('');
     setProvRole('staff');
+    setProvLabSetupMode('self_service');
+    setProvTemplateId('tpl-organic');
+    setProvNewLabRoom('SC-101');
     setProvLabIds(labs[0] ? [labs[0].id] : []);
     setProvTempPass(generateTempPassword(8));
     setProvError(null);
@@ -246,13 +220,54 @@ export default function SuperadminPage() {
       setProvError('รหัสผ่านชั่วคราวต้องมีอย่างน้อย 6 ตัวอักษร');
       return;
     }
+    if (provRole === 'student' && provLabIds.length === 0) {
+      setProvError('สำหรับผู้ใช้งานห้องแล็บ กรุณาเลือกห้องปฏิบัติการที่จะสังกัดอย่างน้อย 1 ห้อง');
+      return;
+    }
+    if (provRole === 'staff' && provLabSetupMode === 'from_template' && !provOrg.trim()) {
+      setProvError('กรุณาระบุชื่อองค์กร / มหาวิทยาลัย สำหรับสร้างห้องแล็บจากเทมเพลต');
+      return;
+    }
+
     setIsProvisioning(true);
     try {
+      let targetLabIds: string[] = [];
+      let autoCreatedNote = '';
+
+      if (provRole === 'student') {
+        targetLabIds = provLabIds;
+      } else if (provLabSetupMode === 'existing') {
+        targetLabIds = provLabIds;
+      } else if (provLabSetupMode === 'from_template') {
+        const tpl = LAB_TEMPLATES.find(t => t.id === provTemplateId) || LAB_TEMPLATES[0];
+        const sameCount = labs.filter(l => l.lab_code?.toUpperCase().startsWith(tpl.code_prefix)).length;
+        const autoCode = `${tpl.code_prefix}-${String(sameCount + 1).padStart(2, '0')}`;
+        const createdRes = await hybridDB.createLabFromTemplate({
+          lab: {
+            organization: provOrg.trim(),
+            lab_code: autoCode,
+            name_th: tpl.name_th || 'ห้องปฏิบัติการเคมี',
+            name_en: tpl.name_en || 'Chemistry Laboratory',
+            building: tpl.default_building || 'อาคารปฏิบัติการวิทยาศาสตร์',
+            room_number: provNewLabRoom.trim() || 'SC-101',
+            department: tpl.default_department || 'สาขาวิชาเคมี',
+            description: tpl.description,
+            is_active: true,
+          },
+          templateId: tpl.id,
+        });
+        targetLabIds = [createdRes.lab.id];
+        autoCreatedNote = ` (สร้างห้องแล็บ ${createdRes.lab.lab_code} พร้อมสารตั้งต้น ${createdRes.seededCount} ชนิดผูกให้เรียบร้อยแล้ว)`;
+      } else {
+        targetLabIds = [];
+      }
+
       const res = await hybridDB.provisionLabUser({
         email: provEmail,
         full_name: provName,
         role: provRole,
-        lab_ids: provLabIds,
+        organization: provOrg.trim(),
+        lab_ids: targetLabIds,
         temp_password: provTempPass.trim(),
       });
       if (!res.success) {
@@ -261,11 +276,13 @@ export default function SuperadminPage() {
         setIsProvisionModalOpen(false);
         setAdminIssuedCreds({
           email: provEmail.trim().toLowerCase(),
-          role: provRole === 'staff' ? 'ผู้ดูแลห้องแล็บ (Staff)' : 'ผู้ใช้งานแล็บ (Lab User)',
+          role: provRole === 'staff' ? 'เจ้าของห้อง / ผู้ดูแลแล็บ (Staff)' : 'ผู้ใช้งานแล็บ (Lab User)',
           tempPassword: res.alreadyExisted ? undefined : provTempPass.trim(),
           note: res.alreadyExisted
             ? res.message || 'อัปเดตสิทธิ์เข้าห้องแล็บให้บัญชีเดิมแล้ว'
-            : 'ระบบจะบังคับให้ผู้ใช้ตั้งรหัสผ่านใหม่และกรอกข้อมูลส่วนตัวทันทีเมื่อล็อกอินครั้งแรก',
+            : provRole === 'staff' && provLabSetupMode === 'self_service'
+            ? 'เมื่อเจ้าของแล็บล็อกอินและเปลี่ยนรหัสผ่านเสร็จ จะสามารถกดเลือกเทมเพลตสร้างและตั้งค่าห้องแล็บของตนเองได้ทันที'
+            : `ระบบจะบังคับให้ตั้งรหัสผ่านใหม่เมื่อล็อกอินครั้งแรก${autoCreatedNote}`,
         });
         await loadAllData();
       }
@@ -329,6 +346,67 @@ export default function SuperadminPage() {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  // Organization / University Grouping for Multi-Org Oversight
+  const organizationGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        orgName: string;
+        labs: Laboratory[];
+        chemCount: number;
+        ownerNames: Set<string>;
+      }
+    >();
+
+    for (const lab of labs) {
+      const orgName = (lab.organization || '').trim() || 'ไม่ระบุองค์กร / มหาวิทยาลัย';
+      if (!map.has(orgName)) {
+        map.set(orgName, {
+          orgName,
+          labs: [],
+          chemCount: 0,
+          ownerNames: new Set(),
+        });
+      }
+      const group = map.get(orgName)!;
+      group.labs.push(lab);
+      const labChems = chemicals.filter((c: any) => c.lab_id === lab.id).length;
+      group.chemCount += labChems;
+      users
+        .filter(u => u.role === 'staff' && u.assigned_lab_ids?.includes(lab.id))
+        .forEach(s => group.ownerNames.add(s.full_name));
+    }
+
+    return Array.from(map.values());
+  }, [labs, chemicals, users]);
+
+  const filteredOrganizationGroups = useMemo(() => {
+    const q = labSearchQuery.trim().toLowerCase();
+    return organizationGroups
+      .filter(g => selectedOrgFilter === 'all' || g.orgName === selectedOrgFilter)
+      .map(g => {
+        if (!q) return g;
+        const matchedLabs = g.labs.filter(lab => {
+          const owners = users
+            .filter(u => u.role === 'staff' && u.assigned_lab_ids?.includes(lab.id))
+            .map(u => u.full_name.toLowerCase())
+            .join(' ');
+          return (
+            g.orgName.toLowerCase().includes(q) ||
+            lab.lab_code.toLowerCase().includes(q) ||
+            lab.name_th.toLowerCase().includes(q) ||
+            (lab.name_en || '').toLowerCase().includes(q) ||
+            (lab.building || '').toLowerCase().includes(q) ||
+            (lab.room_number || '').toLowerCase().includes(q) ||
+            (lab.department || '').toLowerCase().includes(q) ||
+            owners.includes(q)
+          );
+        });
+        return { ...g, labs: matchedLabs };
+      })
+      .filter(g => g.labs.length > 0);
+  }, [organizationGroups, selectedOrgFilter, labSearchQuery, users]);
 
   // Analytics Calculations
   const labDistributionData = useMemo(() => {
@@ -410,9 +488,9 @@ export default function SuperadminPage() {
             </button>
             <button
               onClick={handleOpenAddLab}
-              className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold px-4.5 py-2.5 rounded-2xl text-xs transition-all shadow-md shadow-purple-900/30 flex items-center gap-2"
+              className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold px-4.5 py-2.5 rounded-2xl text-xs transition-all shadow-md shadow-purple-900/30 flex items-center gap-2 cursor-pointer"
             >
-              <Plus size={16} /> + สร้างห้องแล็บใหม่
+              <Sparkles size={16} /> + สร้างแล็บจากเทมเพลต
             </button>
           </div>
         </div>
@@ -421,13 +499,13 @@ export default function SuperadminPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800/90 rounded-2xl p-5 shadow-xs flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">ห้องปฏิบัติการทั้งหมด</p>
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">องค์กร / ห้องปฏิบัติการ</p>
               <div className="flex items-baseline gap-1.5">
                 <span className="text-3xl font-black font-mono text-slate-900 dark:text-white">{labs.length}</span>
-                <span className="text-xs text-slate-500">แห่ง</span>
+                <span className="text-xs text-slate-500">ห้องแล็บ</span>
               </div>
               <p className="text-[11px] text-purple-600 dark:text-purple-400 mt-1 font-medium">
-                {labs.filter(l => l.is_active).length} แห่งเปิดใช้งานอยู่
+                {organizationGroups.length} องค์กร/มหาวิทยาลัย • เปิดใช้ {labs.filter(l => l.is_active).length} แห่ง
               </p>
             </div>
             <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800/50 flex items-center justify-center text-purple-600 dark:text-purple-400 shadow-xs">
@@ -496,7 +574,7 @@ export default function SuperadminPage() {
                 : 'bg-white dark:bg-[#0e121b] text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800'
             }`}
           >
-            <BarChart3 size={15} /> ภาพรวมสถิติมหาวิทยาลัย
+            <BarChart3 size={15} /> ภาพรวมทุกองค์กร & มหาวิทยาลัย
           </button>
           <button
             onClick={() => handleTabChange('labs')}
@@ -506,7 +584,7 @@ export default function SuperadminPage() {
                 : 'bg-white dark:bg-[#0e121b] text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800'
             }`}
           >
-            <Building size={15} /> จัดการห้องปฏิบัติการ ({labs.length})
+            <Building size={15} /> องค์กร & ห้องปฏิบัติการ ({labs.length})
           </button>
           <button
             onClick={() => handleTabChange('users')}
@@ -545,6 +623,71 @@ export default function SuperadminPage() {
         {/* ------------------------------------------------------------- */}
         {activeTab === 'overview' && (
           <div className="space-y-6 animate-in fade-in duration-200">
+            {/* Multi-Organization Directory Summary Strip */}
+            <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800/90 rounded-3xl p-6 shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    🏛️ ทำเนียบองค์กรและมหาวิทยาลัยในระบบ ({organizationGroups.length} แห่ง)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    คลิกที่ชื่อองค์กรหรือมหาวิทยาลัยเพื่อดูรายละเอียดห้องปฏิบัติการทั้งหมดในสังกัดนั้น
+                  </p>
+                </div>
+                <button
+                  onClick={() => handleTabChange('labs')}
+                  className="text-xs font-bold text-purple-600 dark:text-purple-400 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  ดูแยกตามองค์กรทั้งหมด <ArrowRight size={13} />
+                </button>
+              </div>
+
+              {organizationGroups.length === 0 ? (
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-500 text-center">
+                  ยังไม่มีห้องปฏิบัติการในระบบ — ออกบัญชีเจ้าของแล็บ (Staff) เพื่อให้เข้าไปเลือกเทมเพลตสร้างแล็บเอง หรือกด &quot;+ สร้างแล็บจากเทมเพลต&quot; ด้านบนได้เลย
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {organizationGroups.map(group => (
+                    <button
+                      key={group.orgName}
+                      type="button"
+                      onClick={() => {
+                        setSelectedOrgFilter(group.orgName);
+                        handleTabChange('labs');
+                      }}
+                      className="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-purple-400 dark:hover:border-purple-700 bg-slate-50/70 dark:bg-[#121622] transition-all cursor-pointer space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <strong className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
+                          🏛️ {group.orgName}
+                        </strong>
+                        <span className="text-[11px] font-mono font-bold bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded-full shrink-0">
+                          {group.labs.length} แล็บ
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {group.labs.slice(0, 4).map(l => (
+                          <span
+                            key={l.id}
+                            className="text-[10px] font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 rounded text-slate-600 dark:text-slate-300"
+                          >
+                            {l.lab_code}
+                          </span>
+                        ))}
+                        {group.labs.length > 4 && (
+                          <span className="text-[10px] text-slate-400">+{group.labs.length - 4}</span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        ผู้ดูแล {group.ownerNames.size} คน • สารเคมีรวม {group.chemCount} รายการ
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Charts Row */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               
@@ -679,94 +822,175 @@ export default function SuperadminPage() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* TAB 2: LABS MANAGEMENT                                        */}
+        {/* TAB 2: LABS MANAGEMENT (GROUPED BY ORGANIZATION / UNIVERSITY) */}
         {/* ------------------------------------------------------------- */}
         {activeTab === 'labs' && (
           <div className="space-y-6 animate-in fade-in duration-200">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">รายชื่อห้องปฏิบัติการทั้งหมดในมหาวิทยาลัย</h2>
-                <p className="text-xs text-slate-500">จัดการข้อมูลอาคาร, ห้อง, สาขาวิชา และสตาฟที่ได้รับมอบหมาย</p>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  ทำเนียบห้องปฏิบัติการแยกตามองค์กรและมหาวิทยาลัย
+                </h2>
+                <p className="text-xs text-slate-500">
+                  ตรวจสอบว่าแต่ละองค์กรหรือมหาวิทยาลัยมีห้องแล็บใดบ้าง ใครเป็นเจ้าของแล็บ และสร้างแล็บจากเทมเพลตมาตรฐานได้ทันที
+                </p>
               </div>
               <button
                 onClick={handleOpenAddLab}
-                className="bg-purple-600 hover:bg-purple-500 text-white font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                className="bg-purple-600 hover:bg-purple-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
               >
-                <Plus size={15} /> + เพิ่มห้องแล็บใหม่
+                <Sparkles size={15} /> + สร้างแล็บจากเทมเพลต
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {labs.map((lab) => {
-                const labChems = chemicals.filter(c => c.lab_id === lab.id);
-                const assignedStaff = users.filter(u => u.role === 'staff' && u.assigned_lab_ids?.includes(lab.id));
+            {/* Organization Filter Pills & Search */}
+            <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800/90 rounded-2xl p-4 shadow-xs space-y-3">
+              <div className="relative">
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="ค้นหาชื่อมหาวิทยาลัย/องค์กร, รหัสแล็บ, ชื่อห้องแล็บ, อาคาร, หรือชื่อเจ้าของแล็บ..."
+                  value={labSearchQuery}
+                  onChange={e => setLabSearchQuery(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-slate-700/80 rounded-xl py-2 pl-9 pr-4 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-purple-500"
+                />
+              </div>
 
-                return (
-                  <div 
-                    key={lab.id}
-                    className={`bg-white dark:bg-[#0e121b] border rounded-2xl p-5 shadow-xs transition-all space-y-4 ${
-                      lab.is_active 
-                        ? 'border-slate-200 dark:border-slate-800 hover:border-purple-300 dark:hover:border-purple-800' 
-                        : 'border-red-200 dark:border-red-950/60 opacity-60'
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+                <span className="text-slate-400 font-semibold shrink-0">องค์กร/มหาวิทยาลัย:</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrgFilter('all')}
+                  className={`px-3 py-1.5 rounded-full font-bold shrink-0 cursor-pointer transition-colors ${
+                    selectedOrgFilter === 'all'
+                      ? 'bg-purple-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                  }`}
+                >
+                  ทั้งหมด ({labs.length})
+                </button>
+                {organizationGroups.map(g => (
+                  <button
+                    key={g.orgName}
+                    type="button"
+                    onClick={() => setSelectedOrgFilter(g.orgName)}
+                    className={`px-3 py-1.5 rounded-full font-bold shrink-0 cursor-pointer transition-colors ${
+                      selectedOrgFilter === g.orgName
+                        ? 'bg-purple-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/80 px-2 py-0.5 rounded-md border border-purple-200 dark:border-purple-800/60">
-                            {lab.lab_code}
-                          </span>
-                          {lab.is_active ? (
-                            <span className="text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 font-bold px-2 py-0.5 rounded-full">เปิดใช้งาน</span>
-                          ) : (
-                            <span className="text-[10px] text-red-600 bg-red-50 dark:bg-red-950/60 font-bold px-2 py-0.5 rounded-full">ปิดชั่วคราว</span>
-                          )}
+                    🏛️ {g.orgName} ({g.labs.length})
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredOrganizationGroups.length === 0 ? (
+              <div className="bg-white dark:bg-[#0e121b] border border-dashed border-slate-300 dark:border-slate-800 rounded-3xl p-10 text-center space-y-3">
+                <Building size={36} className="mx-auto text-purple-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {labs.length === 0 ? 'ยังไม่มีห้องปฏิบัติการในระบบ' : 'ไม่พบห้องปฏิบัติการที่ตรงกับคำค้นหา'}
+                </h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                  คุณสามารถออกรหัสให้เจ้าของแล็บ (Staff) เข้าไปเลือกเทมเพลตสร้างห้องแล็บของตนเอง หรือกดสร้างห้องแล็บจากเทมเพลตมาตรฐานผูกให้ทันทีก็ได้
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-8">
+                {filteredOrganizationGroups.map(group => (
+                  <div key={group.orgName} className="space-y-3.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-8 h-8 rounded-xl bg-purple-100 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 flex items-center justify-center font-bold text-sm">
+                          🏛️
+                        </span>
+                        <div>
+                          <h3 className="text-sm md:text-base font-black text-slate-900 dark:text-white">
+                            {group.orgName}
+                          </h3>
+                          <p className="text-[11px] text-slate-500">
+                            มีห้องปฏิบัติการในสังกัด {group.labs.length} แห่ง • สารเคมีในคลังรวม {group.chemCount} รายการ
+                          </p>
                         </div>
-                        <h3 className="font-bold text-slate-900 dark:text-white text-sm mt-1.5">{lab.name_th}</h3>
-                        <p className="text-[11px] text-slate-400">{lab.name_en}</p>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => handleOpenEditLab(lab)}
-                          className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                          title="แก้ไขห้องแล็บ"
-                        >
-                          <Edit size={14} />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteLab(lab.id, lab.name_th)}
-                          className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
-                          title="ลบห้องแล็บ"
-                        >
-                          <Trash2 size={14} />
-                        </button>
                       </div>
                     </div>
 
-                    <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 p-3 rounded-xl border border-slate-100 dark:border-slate-800/80">
-                      <p><span className="text-slate-400">สถานที่:</span> {lab.building} ({lab.room_number})</p>
-                      <p><span className="text-slate-400">สาขา:</span> {lab.department}</p>
-                      <p><span className="text-slate-400">สารเคมีในสต๊อก:</span> <strong className="text-slate-900 dark:text-white">{labChems.length}</strong> รายการ</p>
-                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {group.labs.map((lab) => {
+                        const labChems = chemicals.filter((c: any) => c.lab_id === lab.id);
+                        const assignedStaff = users.filter(u => u.role === 'staff' && u.assigned_lab_ids?.includes(lab.id));
 
-                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs">
-                      <span className="text-[11px] text-slate-400">
-                        สตาฟดูแล: {assignedStaff.length > 0 ? assignedStaff.map(s => s.full_name.split(' ')[0]).join(', ') : 'ยังไม่มีสตาฟ'}
-                      </span>
-                      <button
-                        onClick={() => {
-                          hybridDB.setActiveLabId(lab.id);
-                          router.push('/admin');
-                        }}
-                        className="text-purple-600 dark:text-purple-400 hover:underline font-bold text-[11px] flex items-center gap-1 cursor-pointer"
-                      >
-                        เข้าดูสต๊อก <ArrowRight size={11} />
-                      </button>
+                        return (
+                          <div 
+                            key={lab.id}
+                            className={`bg-white dark:bg-[#0e121b] border rounded-2xl p-5 shadow-xs transition-all space-y-4 ${
+                              lab.is_active 
+                                ? 'border-slate-200 dark:border-slate-800 hover:border-purple-300 dark:hover:border-purple-800' 
+                                : 'border-red-200 dark:border-red-950/60 opacity-60'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-xs font-bold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/80 px-2 py-0.5 rounded-md border border-purple-200 dark:border-purple-800/60">
+                                    {lab.lab_code}
+                                  </span>
+                                  {lab.is_active ? (
+                                    <span className="text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 font-bold px-2 py-0.5 rounded-full">เปิดใช้งาน</span>
+                                  ) : (
+                                    <span className="text-[10px] text-red-600 bg-red-50 dark:bg-red-950/60 font-bold px-2 py-0.5 rounded-full">ปิดชั่วคราว</span>
+                                  )}
+                                </div>
+                                <h3 className="font-bold text-slate-900 dark:text-white text-sm mt-1.5">{lab.name_th}</h3>
+                                <p className="text-[11px] text-slate-400">{lab.name_en}</p>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => handleOpenEditLab(lab)}
+                                  className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                                  title="แก้ไขห้องแล็บ"
+                                >
+                                  <Edit size={14} />
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteLab(lab.id, lab.name_th)}
+                                  className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
+                                  title="ลบห้องแล็บ"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 p-3 rounded-xl border border-slate-100 dark:border-slate-800/80">
+                              <p><span className="text-slate-400">สถานที่:</span> {lab.building} ({lab.room_number})</p>
+                              <p><span className="text-slate-400">คณะ/สาขา:</span> {lab.department}</p>
+                              <p><span className="text-slate-400">รายการสารเคมี:</span> <strong className="text-slate-900 dark:text-white">{labChems.length}</strong> ชนิด</p>
+                            </div>
+
+                            <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs">
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate pr-2">
+                                เจ้าของแล็บ: {assignedStaff.length > 0 ? assignedStaff.map(s => s.full_name).join(', ') : 'ยังไม่มีผู้ดูแล'}
+                              </span>
+                              <button
+                                onClick={() => {
+                                  hybridDB.setActiveLabId(lab.id);
+                                  router.push('/admin');
+                                }}
+                                className="text-purple-600 dark:text-purple-400 hover:underline font-bold text-[11px] flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                เข้าดูสต๊อก <ArrowRight size={11} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -850,7 +1074,9 @@ export default function SuperadminPage() {
                                 </span>
                               )}
                             </div>
-                            <p className="text-[10px] text-slate-400">{user.department}</p>
+                            <p className="text-[10px] text-slate-400">
+                              {user.organization ? `🏛️ ${user.organization} • ` : ''}{user.department}
+                            </p>
                           </td>
                           <td className="p-4 font-mono text-slate-600 dark:text-slate-400">
                             {user.email}
@@ -879,9 +1105,11 @@ export default function SuperadminPage() {
                                       {l.lab_code}
                                     </span>
                                   ))
-                                ) : (
-                                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">⚠️ ยังไม่ผูกห้องแล็บ</span>
-                                )}
+                                  ) : user.role === 'staff' ? (
+                                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">✨ รอเจ้าของแล็บเลือกเทมเพลตสร้างเอง</span>
+                                  ) : (
+                                    <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">⚠️ ยังไม่ผูกห้องแล็บ</span>
+                                  )}
                                 <button
                                   onClick={() => handleOpenAssignStaff(user)}
                                   className="text-purple-600 dark:text-purple-400 hover:underline font-bold text-[11px] ml-1 cursor-pointer"
@@ -1060,107 +1288,24 @@ export default function SuperadminPage() {
       </div>
 
       {/* ------------------------------------------------------------- */}
-      {/* MODAL: CREATE / EDIT LAB                                      */}
+      {/* MODAL: CREATE / EDIT LAB VIA TEMPLATE WIZARD                  */}
       {/* ------------------------------------------------------------- */}
-      {isLabModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800 rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                {isEditingLab ? '✏️ แก้ไขข้อมูลห้องปฏิบัติการ' : '🏢 สร้างห้องปฏิบัติการใหม่'}
-              </h3>
-              <button onClick={() => setIsLabModalOpen(false)} className="text-slate-400 hover:text-slate-700">
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveLab} className="space-y-3.5 text-xs">
-              <div>
-                <label className="font-bold block mb-1">รหัสห้องแล็บ (Lab Code) *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="เช่น LAB-ORG-01, LAB-PHARM-01"
-                  value={labFormData.lab_code}
-                  onChange={(e) => setLabFormData({ ...labFormData, lab_code: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
-                />
-              </div>
-
-              <div>
-                <label className="font-bold block mb-1">ชื่อห้องแล็บ (ภาษาไทย) *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="เช่น ห้องปฏิบัติการเคมีอินทรีย์"
-                  value={labFormData.name_th}
-                  onChange={(e) => setLabFormData({ ...labFormData, name_th: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
-                />
-              </div>
-
-              <div>
-                <label className="font-bold block mb-1">ชื่อห้องแล็บ (English)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Organic Chemistry Research Lab"
-                  value={labFormData.name_en}
-                  onChange={(e) => setLabFormData({ ...labFormData, name_en: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold block mb-1">อาคาร</label>
-                  <input
-                    type="text"
-                    value={labFormData.building}
-                    onChange={(e) => setLabFormData({ ...labFormData, building: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold block mb-1">เลขห้อง</label>
-                  <input
-                    type="text"
-                    placeholder="เช่น SC-301"
-                    value={labFormData.room_number}
-                    onChange={(e) => setLabFormData({ ...labFormData, room_number: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="font-bold block mb-1">สาขาวิชา / คณะ</label>
-                <input
-                  type="text"
-                  value={labFormData.department}
-                  onChange={(e) => setLabFormData({ ...labFormData, department: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
-                />
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsLabModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  ยกเลิก
-                </button>
-                <button
-                  type="submit"
-                  className="bg-purple-600 hover:bg-purple-500 text-white font-bold px-5 py-2 rounded-xl"
-                >
-                  บันทึกห้องแล็บ
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <LabTemplateWizardModal
+        isOpen={isLabModalOpen}
+        mode={isEditingLab ? 'edit' : 'create'}
+        editingLab={isEditingLab ? editingLabTarget : null}
+        allowSelectOwner={true}
+        staffUsers={users.filter(u => u.role === 'staff')}
+        existingLabs={labs}
+        onClose={() => setIsLabModalOpen(false)}
+        onCompleted={async (savedLab, seededCount) => {
+          setIsLabModalOpen(false);
+          await loadAllData();
+          if (!isEditingLab && seededCount > 0) {
+            alert(`สร้างห้องแล็บ ${savedLab.name_th} (${savedLab.lab_code}) พร้อมชุดสารตั้งต้น ${seededCount} ชนิด (ยอดเริ่มต้น 0) เรียบร้อยแล้ว!`);
+          }
+        }}
+      />
 
       {/* ------------------------------------------------------------- */}
       {/* MODAL: ASSIGN STAFF TO LABS                                   */}
@@ -1225,7 +1370,7 @@ export default function SuperadminPage() {
       {/* ------------------------------------------------------------- */}
       {isProvisionModalOpen && (
         <div className="fixed inset-0 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
+          <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800 rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-6 space-y-4 shadow-2xl text-xs">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <h3 className="font-bold text-slate-900 dark:text-white text-sm flex items-center gap-2">
                 <UserPlus size={16} className="text-purple-500" /> ออกบัญชีผู้ใช้ / เจ้าของห้องแล็บใหม่
@@ -1254,16 +1399,29 @@ export default function SuperadminPage() {
                 </select>
               </div>
 
-              <div>
-                <label className="font-bold block mb-1">อีเมลเข้าใช้งาน *</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="staff@rsu.ac.th"
-                  value={provEmail}
-                  onChange={e => setProvEmail(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold block mb-1">อีเมลเข้าใช้งาน *</label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="staff@rsu.ac.th"
+                    value={provEmail}
+                    onChange={e => setProvEmail(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-bold block mb-1">องค์กร / มหาวิทยาลัย</label>
+                  <input
+                    type="text"
+                    placeholder="เช่น มหาวิทยาลัยรังสิต (RSU)"
+                    value={provOrg}
+                    onChange={e => setProvOrg(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
+                  />
+                </div>
               </div>
 
               <div>
@@ -1297,23 +1455,127 @@ export default function SuperadminPage() {
                 </div>
               </div>
 
-              {labs.length > 0 && (
-                <div>
-                  <label className="font-bold block mb-1">ผูกสิทธิ์ห้องปฏิบัติการ ({provLabIds.length} ห้อง)</label>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl p-2">
-                    {labs.map(l => (
-                      <label key={l.id} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-900 cursor-pointer">
-                        <span>{l.lab_code} - {l.name_th}</span>
-                        <input
-                          type="checkbox"
-                          checked={provLabIds.includes(l.id)}
-                          onChange={() => toggleProvLab(l.id)}
-                          className="accent-purple-600 w-4 h-4"
-                        />
-                      </label>
-                    ))}
-                  </div>
+              {provRole === 'staff' ? (
+                <div className="space-y-2.5 bg-purple-50/50 dark:bg-purple-950/20 border border-purple-200/80 dark:border-purple-900/50 rounded-2xl p-3.5">
+                  <label className="font-bold block text-purple-900 dark:text-purple-200">
+                    รูปแบบการตั้งค่าห้องปฏิบัติการให้เจ้าของแล็บ
+                  </label>
+
+                  <label className="flex items-start gap-2 p-2 rounded-xl bg-white dark:bg-[#111520] border border-slate-200 dark:border-slate-800 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="provLabSetupMode"
+                      checked={provLabSetupMode === 'self_service'}
+                      onChange={() => setProvLabSetupMode('self_service')}
+                      className="mt-0.5 accent-purple-600"
+                    />
+                    <div>
+                      <p className="font-bold text-slate-900 dark:text-white">
+                        ✨ ให้เจ้าของแล็บล็อกอินไปเลือกเทมเพลตสร้างแล็บเอง (แนะนำ)
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        แอดมินออกแค่รหัสผ่าน เจ้าของแล็บเข้าไปเลือกประเภทแล็บและแก้ไขข้อมูลเองได้ทั้งหมด
+                      </p>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2 p-2 rounded-xl bg-white dark:bg-[#111520] border border-slate-200 dark:border-slate-800 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="provLabSetupMode"
+                      checked={provLabSetupMode === 'from_template'}
+                      onChange={() => setProvLabSetupMode('from_template')}
+                      className="mt-0.5 accent-purple-600"
+                    />
+                    <div className="flex-1 space-y-2">
+                      <div>
+                        <p className="font-bold text-slate-900 dark:text-white">
+                          🚀 เสกห้องแล็บใหม่จากเทมเพลตผูกให้ทันที
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          สร้างห้องแล็บพร้อมชุดสารเคมีตั้งต้น (ยอด 0) ผูกให้บัญชีนี้พร้อมใช้งานทันที
+                        </p>
+                      </div>
+                      {provLabSetupMode === 'from_template' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                          <select
+                            value={provTemplateId}
+                            onChange={e => setProvTemplateId(e.target.value)}
+                            className="sm:col-span-2 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-semibold"
+                          >
+                            {LAB_TEMPLATES.map(t => (
+                              <option key={t.id} value={t.id}>
+                                {t.name_th || 'ห้องแล็บเปล่า'} ({getTemplateChemicals(t.id).length} สาร)
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="เลขห้อง เช่น SC-101"
+                            value={provNewLabRoom}
+                            onChange={e => setProvNewLabRoom(e.target.value)}
+                            className="bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </label>
+
+                  {labs.length > 0 && (
+                    <label className="flex items-start gap-2 p-2 rounded-xl bg-white dark:bg-[#111520] border border-slate-200 dark:border-slate-800 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="provLabSetupMode"
+                        checked={provLabSetupMode === 'existing'}
+                        onChange={() => setProvLabSetupMode('existing')}
+                        className="mt-0.5 accent-purple-600"
+                      />
+                      <div className="flex-1 space-y-2">
+                        <p className="font-bold text-slate-900 dark:text-white">
+                          🏢 ผูกกับห้องปฏิบัติการที่มีอยู่แล้วในระบบ ({provLabIds.length} ห้อง)
+                        </p>
+                        {provLabSetupMode === 'existing' && (
+                          <div className="space-y-1 max-h-32 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl p-2">
+                            {labs.map(l => (
+                              <label key={l.id} className="flex items-center justify-between p-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-900 cursor-pointer">
+                                <span>
+                                  {l.organization ? `[${l.organization}] ` : ''}{l.lab_code} - {l.name_th}
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={provLabIds.includes(l.id)}
+                                  onChange={() => toggleProvLab(l.id)}
+                                  className="accent-purple-600 w-4 h-4"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </label>
+                  )}
                 </div>
+              ) : (
+                labs.length > 0 && (
+                  <div>
+                    <label className="font-bold block mb-1">ผูกสิทธิ์ห้องปฏิบัติการ ({provLabIds.length} ห้อง) *</label>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl p-2">
+                      {labs.map(l => (
+                        <label key={l.id} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-900 cursor-pointer">
+                          <span>
+                            {l.organization ? `[${l.organization}] ` : ''}{l.lab_code} - {l.name_th}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={provLabIds.includes(l.id)}
+                            onChange={() => toggleProvLab(l.id)}
+                            className="accent-purple-600 w-4 h-4"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )
               )}
 
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2">

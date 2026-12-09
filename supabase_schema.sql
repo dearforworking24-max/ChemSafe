@@ -30,6 +30,7 @@ CREATE TABLE laboratories (
   lab_code TEXT NOT NULL UNIQUE,
   name_th TEXT NOT NULL,
   name_en TEXT,
+  organization TEXT,
   building TEXT,
   room_number TEXT,
   department TEXT,
@@ -38,6 +39,8 @@ CREATE TABLE laboratories (
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX idx_laboratories_organization ON laboratories(organization);
 
 -- ====================================================================
 -- 2. USERS TABLE (บัญชีผู้ใช้งาน, รหัสผ่านชั่วคราว และสิทธิ์ RBAC)
@@ -51,6 +54,7 @@ CREATE TABLE users (
   role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('superadmin', 'staff', 'student')),
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
   student_staff_id TEXT,
+  organization TEXT,
   department TEXT,
   phone TEXT,
   assigned_lab_ids TEXT[] DEFAULT ARRAY[]::TEXT[],
@@ -217,6 +221,7 @@ INSERT INTO users (
   role,
   status,
   student_staff_id,
+  organization,
   department,
   phone,
   assigned_lab_ids,
@@ -231,6 +236,7 @@ INSERT INTO users (
   'active',
   'ADMIN-001',
   'ส่วนกลางระบบ ChemSafe',
+  'สำนักกำกับดูแลห้องปฏิบัติการกลาง',
   '',
   ARRAY[]::TEXT[],
   TRUE

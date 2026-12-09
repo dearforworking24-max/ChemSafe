@@ -153,7 +153,9 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
                   : userRole === 'superadmin'
                   ? '🏢 ศูนย์ควบคุมระบบส่วนกลาง'
                   : activeLab
-                  ? `${activeLab.lab_code} - ${activeLab.name_th}`
+                  ? `${activeLab.organization ? `${activeLab.organization} • ` : ''}${activeLab.lab_code} - ${activeLab.name_th}`
+                  : userRole === 'staff'
+                  ? 'พร้อมสร้างห้องปฏิบัติการของคุณจากเทมเพลต (/admin)'
                   : 'ยังไม่ผูกสังกัดห้องปฏิบัติการ'}
               </span>
               {activeLab && userRole !== 'superadmin' && userRole !== 'guest' && (
@@ -162,9 +164,9 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
             </div>
             <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
               {userRole === 'superadmin' 
-                ? 'ระบบควบคุมความปลอดภัยและสารเคมีระดับมหาวิทยาลัย' 
+                ? 'ศูนย์กลางกำกับดูแลห้องปฏิบัติการแยกตามองค์กรและมหาวิทยาลัย' 
                 : userRole === 'staff' 
-                ? 'จัดการคลังสารเคมี สมาชิกแล็บ และอนุมัติการเบิกจ่าย' 
+                ? 'จัดการห้องแล็บ คลังสารเคมี สมาชิกแล็บ และอนุมัติการเบิกจ่าย' 
                 : userRole === 'student' 
                 ? 'คลังสารเคมีประจำแล็บและการขอเบิกสารออนไลน์' 
                 : 'ฐานข้อมูลอ้างอิงความปลอดภัยสารเคมีมาตรฐานสากล (GHS & SDS)'}
@@ -210,7 +212,9 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
                       >
                         <div className="min-w-0 pr-2">
                           <p className="font-bold truncate">{l.lab_code} - {l.name_th}</p>
-                          <p className="text-[10px] text-slate-400 font-mono truncate">{l.room_number} • {l.building}</p>
+                          <p className="text-[10px] text-slate-400 font-mono truncate">
+                            {l.organization ? `${l.organization} • ` : ''}{l.room_number} • {l.building}
+                          </p>
                         </div>
                         {l.id === activeLab?.id && (
                           <span className="text-emerald-600 dark:text-emerald-400 font-black text-xs shrink-0">✓ ปัจจุบัน</span>

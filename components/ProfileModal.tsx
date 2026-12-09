@@ -19,6 +19,7 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
   const [labs, setLabs] = useState<Laboratory[]>([]);
   const [fullName, setFullName] = useState('');
   const [studentStaffId, setStudentStaffId] = useState('');
+  const [organization, setOrganization] = useState('');
   const [department, setDepartment] = useState('');
   const [phone, setPhone] = useState('');
 
@@ -51,6 +52,7 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
           setUser(merged);
           setFullName(merged.full_name || '');
           setStudentStaffId(merged.student_staff_id || '');
+          setOrganization(merged.organization || '');
           setDepartment(merged.department || '');
           setPhone(merged.phone || '');
         } catch (e) {}
@@ -83,6 +85,7 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
       const profileUpdates: any = {
         full_name: fullName,
         student_staff_id: studentStaffId,
+        organization,
         department,
         phone
       };
@@ -221,6 +224,17 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
                 className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500 shadow-sm"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">องค์กร / มหาวิทยาลัย / สถาบัน</label>
+            <input
+              type="text"
+              placeholder="เช่น มหาวิทยาลัยรังสิต (RSU)"
+              value={organization}
+              onChange={(e) => setOrganization(e.target.value)}
+              className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 shadow-sm"
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -15,6 +15,7 @@ export default function FirstLoginSetupModal() {
 
   const [fullName, setFullName] = useState('');
   const [studentStaffId, setStudentStaffId] = useState('');
+  const [organization, setOrganization] = useState('');
   const [department, setDepartment] = useState('');
   const [phone, setPhone] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -36,6 +37,7 @@ export default function FirstLoginSetupModal() {
         setSessionUser(parsed);
         setFullName(parsed.full_name || '');
         setStudentStaffId(parsed.student_staff_id || '');
+        setOrganization(parsed.organization || '');
         setDepartment(parsed.department || '');
         setPhone(parsed.phone || '');
         setMustSetup(true);
@@ -76,6 +78,7 @@ export default function FirstLoginSetupModal() {
       await hybridDB.updateUserProfile(sessionUser.id, sessionUser.email, {
         full_name: fullName.trim(),
         student_staff_id: studentStaffId.trim(),
+        organization: organization.trim(),
         department: department.trim() || 'ห้องปฏิบัติการเคมี',
         phone: phone.trim(),
         password_hash: hashed,
@@ -156,6 +159,20 @@ export default function FirstLoginSetupModal() {
                 className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 font-mono text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+              องค์กร / มหาวิทยาลัย / สถาบัน {sessionUser.role === 'staff' ? '*' : ''}
+            </label>
+            <input
+              type="text"
+              required={sessionUser.role === 'staff'}
+              placeholder="เช่น มหาวิทยาลัยรังสิต (RSU)"
+              value={organization}
+              onChange={e => setOrganization(e.target.value)}
+              className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

@@ -14,6 +14,7 @@ export interface UserAccount {
   role: UserRole;
   status: UserStatus;
   student_staff_id: string;
+  organization?: string;
   department: string;
   phone?: string;
   assigned_lab_ids?: string[];
@@ -26,12 +27,27 @@ export interface Laboratory {
   lab_code: string;
   name_th: string;
   name_en: string;
+  organization?: string;
   building: string;
   room_number: string;
   department: string;
   description: string;
   is_active: boolean;
   passcode?: string;
+}
+
+export interface LabTemplate {
+  id: string;
+  code_prefix: string;
+  badge: string;
+  name_th: string;
+  name_en: string;
+  default_building: string;
+  default_department: string;
+  description: string;
+  color_theme: 'emerald' | 'blue' | 'purple' | 'amber' | 'teal' | 'slate';
+  source_lab_id?: string;
+  cas_whitelist?: string[];
 }
 
 export interface RequisitionItem {
