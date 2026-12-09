@@ -14,11 +14,29 @@ export default function PrintLabelPage() {
 
   useEffect(() => {
     async function loadChem() {
-      const items = await hybridDB.getChemicals();
-      const found = items.find(c => c.id === params.id || c.cas_number === params.id);
-      if (found) {
-        setChemical(found);
+      const userSession = localStorage.getItem('chemSafeUser');
+      if (!userSession) {
+        setIsLoading(false);
+        return;
       }
+      try {
+        const parsed = JSON.parse(userSession);
+        const role = parsed.role || 'guest';
+        if (role !== 'staff' && role !== 'superadmin') {
+          setIsLoading(false);
+          return;
+        }
+        const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
+        const items = await hybridDB.getChemicals();
+        const found = items.find(
+          c =>
+            (c.id === params.id || c.cas_number === params.id) &&
+            (role === 'superadmin' || (c.lab_id && assignedIds.includes(c.lab_id)))
+        );
+        if (found) {
+          setChemical(found);
+        }
+      } catch (e) {}
       setIsLoading(false);
     }
     loadChem();

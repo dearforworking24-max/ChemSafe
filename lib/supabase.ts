@@ -1,9 +1,18 @@
 // lib/supabase.ts
 import { createClient } from '@supabase/supabase-js';
-import { 
-  UserAccount, Laboratory, RequisitionItem, RequisitionStatus,
-  SEED_USERS, SEED_LABS, BIG_CHEMICAL_CATALOG, SEED_REQUISITIONS, SEED_TICKETS,
-  hashPassword, UserRole, UserStatus
+import {
+  UserAccount,
+  Laboratory,
+  RequisitionItem,
+  RequisitionStatus,
+  SEED_USERS,
+  SEED_LABS,
+  BIG_CHEMICAL_CATALOG,
+  SEED_REQUISITIONS,
+  SEED_TICKETS,
+  hashPassword,
+  UserRole,
+  UserStatus,
 } from './multi-lab-engine';
 import { ChemicalItem } from './chemical-engine';
 
@@ -11,9 +20,9 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
 export const isSupabaseConfigured = Boolean(
-  supabaseUrl && 
-  supabaseKey && 
-  !supabaseUrl.includes('your-project-id') && 
+  supabaseUrl &&
+  supabaseKey &&
+  !supabaseUrl.includes('your-project-id') &&
   !supabaseKey.includes('your_supabase_anon_key')
 );
 
@@ -23,7 +32,9 @@ export const supabase = createClient(
 );
 
 // ------------------------------------------------------------------
-// Database Mode Management: 'local' (เครื่องตัวเอง) vs 'cloud' (Supabase จริง)
+// Strict Database Mode Isolation:
+// - 'cloud' (Production): Pure Supabase PostgreSQL ONLY. Zero Mock seed data, zero demo quick-login, zero localStorage fallback.
+// - 'local' (Test / Demo): Mock seed data + localStorage persistence for offline testing & rehearsal.
 // ------------------------------------------------------------------
 export function getDatabaseMode(): 'local' | 'cloud' {
   if (typeof window !== 'undefined') {
@@ -31,19 +42,67 @@ export function getDatabaseMode(): 'local' | 'cloud' {
       localStorage.removeItem('chemsafe_db_mode');
     } catch (e) {}
   }
-  return process.env.NEXT_PUBLIC_DATABASE_MODE === 'cloud' ? 'cloud' : 'local';
+
+  const explicitMode = (process.env.NEXT_PUBLIC_DATABASE_MODE || '').trim().toLowerCase();
+  if (explicitMode === 'cloud' || explicitMode === 'production') {
+    return 'cloud';
+  }
+  if (explicitMode === 'local' || explicitMode === 'demo' || explicitMode === 'mock') {
+    return 'local';
+  }
+
+  // On Production deployments (e.g. Vercel), automatically run in pure Cloud mode whenever Supabase keys exist
+  if (process.env.NODE_ENV === 'production' && isSupabaseConfigured) {
+    return 'cloud';
+  }
+
+  return 'local';
 }
 
 export function isMockDatabaseMode(): boolean {
-  return getDatabaseMode() !== 'cloud' || !isSupabaseConfigured;
-}
-
-export function setDatabaseMode(mode: 'local' | 'cloud'): void {
-  // Reserved for programmatic mode changes if needed
+  return getDatabaseMode() === 'local';
 }
 
 // ------------------------------------------------------------------
-// LocalStorage Keys for Local Hybrid Persistence
+// Public Standard Reference Chemicals (Lab-Agnostic SDS Encyclopedia for Guests)
+// Never exposes internal laboratory IDs, room numbers, cabinet shelves, lot numbers, or stock quantities.
+// ------------------------------------------------------------------
+export function getPublicReferenceChemicals(): ChemicalItem[] {
+  const seenCas = new Set<string>();
+  const list: ChemicalItem[] = [];
+  for (const item of BIG_CHEMICAL_CATALOG) {
+    const key = item.cas_number || item.id;
+    if (seenCas.has(key)) continue;
+    seenCas.add(key);
+    list.push({
+      id: item.id,
+      name_th: item.name_th,
+      name_en: item.name_en,
+      formula: item.formula,
+      cas_number: item.cas_number,
+      risk_level: item.risk_level,
+      reactive_group: item.reactive_group,
+      quantity: 0,
+      unit: item.unit,
+      storage_location: 'อ้างอิงตามข้อกำหนดการจัดเก็บมาตรฐาน GHS',
+      shelf_code: '',
+      description: item.description,
+      molecular_weight: item.molecular_weight,
+      density: item.density,
+      flash_point: item.flash_point,
+      ghs_pictograms: item.ghs_pictograms,
+      nfpa: item.nfpa,
+      ppe: item.ppe,
+      first_aid: item.first_aid,
+      storage_rules: item.storage_rules,
+      disposal_instructions: item.disposal_instructions,
+    });
+  }
+  return list;
+}
+
+// ------------------------------------------------------------------
+// LocalStorage Keys (Used ONLY when getDatabaseMode() === 'local')
 // ------------------------------------------------------------------
 const USERS_KEY = 'chemsafe_enterprise_users';
 const LABS_KEY = 'chemsafe_enterprise_labs';
@@ -53,10 +112,10 @@ const USAGE_LOGS_KEY = 'chemsafe_enterprise_usage_logs';
 const ACTIVE_LAB_KEY = 'chemsafe_active_lab_id';
 const TICKETS_KEY = 'chemsafe_enterprise_tickets';
 const SEED_VERSION_KEY = 'chemsafe_seed_version';
-const CURRENT_SEED_VERSION = '2026-v3-clean';
+const CURRENT_SEED_VERSION = '2026-v4-clean';
 
 function ensureCleanLocalCatalog(): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isMockDatabaseMode()) return;
   try {
     if (localStorage.getItem(SEED_VERSION_KEY) !== CURRENT_SEED_VERSION) {
       localStorage.setItem(CHEMICALS_KEY, JSON.stringify(BIG_CHEMICAL_CATALOG));
@@ -71,20 +130,24 @@ export const hybridDB = {
   // 1. LABS MANAGEMENT (การจัดการห้องปฏิบัติการ)
   // ==========================================
   async getLabs(): Promise<Laboratory[]> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        const { data, error } = await supabase.from('laboratories').select('*').order('created_at', { ascending: true });
-        if (!error && data && data.length > 0) return data;
-      } catch (e) {
-        console.warn('Supabase getLabs error, falling back to local:', e);
+    if (getDatabaseMode() === 'cloud') {
+      const { data, error } = await supabase
+        .from('laboratories')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (error) {
+        console.error('Supabase getLabs error:', error.message);
+        return [];
       }
+      return data || [];
     }
 
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem(LABS_KEY);
       if (saved) {
-        try { return JSON.parse(saved); } catch (e) {}
+        try {
+          return JSON.parse(saved);
+        } catch (e) {}
       }
       localStorage.setItem(LABS_KEY, JSON.stringify(SEED_LABS));
     }
@@ -92,15 +155,16 @@ export const hybridDB = {
   },
 
   async addLab(lab: Omit<Laboratory, 'id' | 'is_active'> & { is_active?: boolean }): Promise<Laboratory> {
-    const newLab: Laboratory = { ...lab, id: `lab-${Date.now()}`, is_active: lab.is_active ?? true };
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
+    const newLab: Laboratory = {
+      ...lab,
+      id: `lab-${Date.now()}`,
+      is_active: lab.is_active ?? true,
+    };
 
-    if (isCloud) {
-      try {
-        await supabase.from('laboratories').insert([newLab]);
-      } catch (e) {
-        console.error('Supabase addLab error:', e);
-      }
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('laboratories').insert([newLab]);
+      if (error) throw new Error(error.message);
+      return newLab;
     }
 
     const labs = await this.getLabs();
@@ -111,31 +175,55 @@ export const hybridDB = {
     return newLab;
   },
 
-  async updateLab(labId: string, updates: Partial<Laboratory>): Promise<void> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('laboratories').update(updates).eq('id', labId);
-      } catch (e) {
-        console.error('Supabase updateLab error:', e);
+  async createLabByStaff(
+    lab: Omit<Laboratory, 'id' | 'is_active'> & { is_active?: boolean },
+    staffUserId?: string
+  ): Promise<Laboratory> {
+    const created = await this.addLab(lab);
+    this.setActiveLabId(created.id);
+
+    if (staffUserId) {
+      const users = await this.getUsers();
+      const staffUser = users.find(u => u.id === staffUserId);
+      if (staffUser && staffUser.role === 'staff') {
+        const mergedLabs = Array.from(new Set([...(staffUser.assigned_lab_ids || []), created.id]));
+        await this.updateUserRole(staffUser.id, 'staff', mergedLabs);
+        if (typeof window !== 'undefined') {
+          const raw = localStorage.getItem('chemSafeUser');
+          if (raw) {
+            try {
+              const parsed = JSON.parse(raw);
+              if (parsed.id === staffUser.id) {
+                localStorage.setItem('chemSafeUser', JSON.stringify({ ...parsed, assigned_lab_ids: mergedLabs }));
+              }
+            } catch (e) {}
+          }
+        }
       }
     }
 
+    return created;
+  },
+
+  async updateLab(labId: string, updates: Partial<Laboratory>): Promise<void> {
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('laboratories').update(updates).eq('id', labId);
+      if (error) throw new Error(error.message);
+      return;
+    }
+
     const labs = await this.getLabs();
-    const updated = labs.map(l => l.id === labId ? { ...l, ...updates } : l);
+    const updated = labs.map(l => (l.id === labId ? { ...l, ...updates } : l));
     if (typeof window !== 'undefined') {
       localStorage.setItem(LABS_KEY, JSON.stringify(updated));
     }
   },
 
   async deleteLab(labId: string): Promise<void> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('laboratories').delete().eq('id', labId);
-      } catch (e) {
-        console.error('Supabase deleteLab error:', e);
-      }
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('laboratories').delete().eq('id', labId);
+      if (error) throw new Error(error.message);
+      return;
     }
 
     const labs = await this.getLabs();
@@ -147,210 +235,274 @@ export const hybridDB = {
 
   getActiveLabId(): string {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem(ACTIVE_LAB_KEY) || 'lab-org-01';
+      return localStorage.getItem(ACTIVE_LAB_KEY) || (isMockDatabaseMode() ? 'lab-org-01' : '');
     }
-    return 'lab-org-01';
+    return isMockDatabaseMode() ? 'lab-org-01' : '';
   },
 
-  setActiveLabId(labId: string) {
+  setActiveLabId(labId: string): void {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(ACTIVE_LAB_KEY, labId);
+      if (labId) {
+        localStorage.setItem(ACTIVE_LAB_KEY, labId);
+      } else {
+        localStorage.removeItem(ACTIVE_LAB_KEY);
+      }
     }
   },
 
   // ==========================================
-  // 2. USERS & AUTH (ระบบผู้ใช้และสิทธิ์ความปลอดภัย)
+  // 2. USERS, AUTH & ACCOUNT PROVISIONING
   // ==========================================
   async getUsers(): Promise<UserAccount[]> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        const { data, error } = await supabase.from('users').select('*').order('created_at', { ascending: false });
-        if (!error && data && data.length > 0) return data;
-      } catch (e) {
-        console.warn('Supabase getUsers error, falling back to local:', e);
+    if (getDatabaseMode() === 'cloud') {
+      const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) {
+        console.error('Supabase getUsers error:', error.message);
+        return [];
       }
+      return data || [];
     }
 
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem(USERS_KEY);
       if (saved) {
-        try { return JSON.parse(saved); } catch (e) {}
+        try {
+          return JSON.parse(saved);
+        } catch (e) {}
       }
       localStorage.setItem(USERS_KEY, JSON.stringify(SEED_USERS));
     }
     return SEED_USERS;
   },
 
-  async registerUser(userData: {
+  // Provision a Lab User or Staff account by Lab Owner (Staff) or Admin (Superadmin)
+  async provisionLabUser(params: {
     email: string;
-    password: string;
-    full_name: string;
-    role: UserRole;
-    student_staff_id: string;
-    department: string;
-    phone?: string;
-    assigned_lab_ids?: string[];
-  }): Promise<{ success: boolean; user?: UserAccount; message?: string }> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
+    full_name?: string;
+    role: 'student' | 'staff';
+    lab_ids: string[];
+    temp_password: string;
+    student_staff_id?: string;
+    department?: string;
+  }): Promise<{
+    success: boolean;
+    alreadyExisted?: boolean;
+    user?: UserAccount;
+    message?: string;
+  }> {
+    const cleanEmail = params.email.trim().toLowerCase();
+    if (!cleanEmail) {
+      return { success: false, message: 'กรุณาระบุอีเมลผู้ใช้งาน' };
+    }
+
     const users = await this.getUsers();
-    const existing = users.find(u => u.email.toLowerCase() === userData.email.toLowerCase());
+    const existing = users.find(u => u.email.toLowerCase() === cleanEmail);
+
     if (existing) {
-      return { success: false, message: 'อีเมลนี้ได้รับการลงทะเบียนในระบบแล้ว' };
+      if (existing.role === 'superadmin') {
+        return { success: false, message: 'อีเมลนี้เป็นผู้ดูแลระบบส่วนกลางอยู่แล้ว' };
+      }
+      const mergedLabs = Array.from(new Set([...(existing.assigned_lab_ids || []), ...params.lab_ids]));
+      await this.updateUserRole(existing.id, existing.role, mergedLabs);
+      return {
+        success: true,
+        alreadyExisted: true,
+        user: { ...existing, assigned_lab_ids: mergedLabs },
+        message: 'พบบัญชีอีเมลนี้ในระบบแล้ว ระบบได้เพิ่มสิทธิ์เข้าใช้งานห้องปฏิบัติการนี้ให้ทันที (ใช้รหัสผ่านเดิมของผู้ใช้)',
+      };
     }
 
     const salt = `salt_${Date.now()}`;
-    const password_hash = await hashPassword(userData.password, salt);
-    const status: UserStatus = 'active';
+    const password_hash = await hashPassword(params.temp_password, salt);
+    const defaultName = params.full_name?.trim() || cleanEmail.split('@')[0];
 
     const newUser: UserAccount = {
       id: `user-${Date.now()}`,
-      email: userData.email,
+      email: cleanEmail,
       password_hash,
       salt,
-      full_name: userData.full_name,
-      role: userData.role,
-      status,
-      student_staff_id: userData.student_staff_id,
-      department: userData.department,
-      phone: userData.phone || '',
-      assigned_lab_ids: userData.assigned_lab_ids || ['lab-org-01'],
-      created_at: new Date().toISOString()
+      full_name: defaultName,
+      role: params.role,
+      status: 'active',
+      student_staff_id: params.student_staff_id?.trim() || '',
+      department: params.department?.trim() || '',
+      phone: '',
+      assigned_lab_ids: params.lab_ids,
+      must_change_password: true,
+      created_at: new Date().toISOString(),
     };
 
-    if (isCloud) {
-      try {
-        await supabase.from('users').insert([newUser]);
-        // เพิ่มความสัมพันธ์ Many-to-Many ลง lab_members
-        if (userData.assigned_lab_ids && userData.assigned_lab_ids.length > 0) {
-          const members = userData.assigned_lab_ids.map(labId => ({
-            user_id: newUser.id,
-            lab_id: labId,
-            role_in_lab: userData.role === 'staff' ? 'staff' : 'researcher'
-          }));
-          await supabase.from('lab_members').insert(members);
-        }
-      } catch (e) {
-        console.error('Supabase registerUser error:', e);
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('users').insert([newUser]);
+      if (error) {
+        return { success: false, message: `ไม่สามารถสร้างบัญชีได้: ${error.message}` };
       }
+      if (params.lab_ids.length > 0) {
+        const members = params.lab_ids.map(labId => ({
+          user_id: newUser.id,
+          lab_id: labId,
+          role_in_lab: params.role === 'staff' ? 'staff' : 'researcher',
+        }));
+        await supabase.from('lab_members').insert(members);
+      }
+      return { success: true, alreadyExisted: false, user: newUser };
     }
 
     if (typeof window !== 'undefined') {
-      const updated = [newUser, ...users];
-      localStorage.setItem(USERS_KEY, JSON.stringify(updated));
+      localStorage.setItem(USERS_KEY, JSON.stringify([newUser, ...users]));
+    }
+    return { success: true, alreadyExisted: false, user: newUser };
+  },
+
+  async resetUserTempPassword(userId: string, tempPassword: string): Promise<void> {
+    const salt = `salt_${Date.now()}`;
+    const password_hash = await hashPassword(tempPassword, salt);
+
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase
+        .from('users')
+        .update({ password_hash, salt, must_change_password: true })
+        .eq('id', userId);
+      if (error) throw new Error(error.message);
+      return;
     }
 
-    return { success: true, user: newUser };
+    const users = await this.getUsers();
+    const updated = users.map(u =>
+      u.id === userId ? { ...u, password_hash, salt, must_change_password: true } : u
+    );
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(USERS_KEY, JSON.stringify(updated));
+    }
+  },
+
+  async removeUserFromLab(userId: string, labId: string): Promise<void> {
+    const users = await this.getUsers();
+    const target = users.find(u => u.id === userId);
+    if (!target) return;
+
+    const remainingLabs = (target.assigned_lab_ids || []).filter(id => id !== labId);
+
+    if (getDatabaseMode() === 'cloud') {
+      await supabase.from('users').update({ assigned_lab_ids: remainingLabs }).eq('id', userId);
+      await supabase.from('lab_members').delete().eq('user_id', userId).eq('lab_id', labId);
+      return;
+    }
+
+    const updated = users.map(u =>
+      u.id === userId ? { ...u, assigned_lab_ids: remainingLabs } : u
+    );
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(USERS_KEY, JSON.stringify(updated));
+    }
   },
 
   async loginUser(email: string, password: string): Promise<{ success: boolean; user?: UserAccount; message?: string }> {
+    const isMock = isMockDatabaseMode();
     const users = await this.getUsers();
     const user = users.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
 
     if (!user) {
-      return { success: false, message: 'ไม่พบบัญชีผู้ใช้นี้ในระบบ กรุณาตรวจสอบอีเมลหรือลงทะเบียนใหม่' };
+      return { success: false, message: 'ไม่พบบัญชีผู้ใช้นี้ในระบบ กรุณาติดต่อผู้ดูแลห้องปฏิบัติการเพื่อออกบัญชีเข้าใช้งาน' };
     }
 
     if (user.status === 'suspended') {
-      return { success: false, message: 'บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' };
+      return { success: false, message: 'บัญชีนี้ถูกระงับการใช้งานชั่วคราว กรุณาติดต่อผู้ดูแลระบบ' };
     }
 
     const salt = user.salt || 'chemsafe_salt';
     const hashed = await hashPassword(password, salt);
-
     const isExactHash = hashed === user.password_hash;
-    const isSeedAdmin = user.email.toLowerCase() === 'superadmin@chemsafe.com' && (password === 'admin123' || password === 'admin');
-    const isSeedStaff = (user.email.toLowerCase().includes('staff') || user.role === 'staff') && (password === 'staff123' || password === 'admin123');
-    const isSeedStudent = (user.email.toLowerCase().includes('student') || user.role === 'student') && (password === 'student123' || password === 'admin123');
-    const isLegacyHashMatch = (user.password_hash === '8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918' && password === 'admin123') ||
-                              (user.password_hash === 'e6c2797f62c7f66a9a7a6c9d74945d81239c0e2a8b273b4e6b5d92131ef23f8b' && password === 'staff123') ||
-                              (user.password_hash === 'f0c4516353d2d46e2a22f36d1abf3d53e32e8b0e8b273b4e6b5d92131ef23a12' && password === 'student123');
 
-    const isPasswordValid = isExactHash || isSeedAdmin || isSeedStaff || isSeedStudent || isLegacyHashMatch;
+    // Legacy mock seed shortcut ONLY allowed in Mock/Demo mode, NEVER in Production Cloud mode
+    const isMockSeedShortcut =
+      isMock &&
+      ((user.password_hash === '8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918' && password === 'admin123') ||
+        (user.password_hash === 'e6c2797f62c7f66a9a7a6c9d74945d81239c0e2a8b273b4e6b5d92131ef23f8b' && password === 'staff123') ||
+        (user.password_hash === 'f0c4516353d2d46e2a22f36d1abf3d53e32e8b0e8b273b4e6b5d92131ef23a12' && password === 'student123'));
 
-    if (!isPasswordValid) {
-      return { success: false, message: 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบและลองใหม่อีกครั้ง' };
+    if (!isExactHash && !isMockSeedShortcut) {
+      return { success: false, message: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' };
     }
 
-    if (!isExactHash) {
+    if (isMock && !isExactHash) {
       user.password_hash = hashed;
-      const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-      if (isCloud) {
-        try {
-          await supabase.from('users').update({ password_hash: hashed, salt }).eq('id', user.id);
-        } catch (e) {}
-      }
       if (typeof window !== 'undefined') {
-        const updatedUsers = users.map(u => u.id === user.id ? { ...u, password_hash: hashed, salt } : u);
+        const updatedUsers = users.map(u => (u.id === user.id ? { ...u, password_hash: hashed, salt } : u));
         localStorage.setItem(USERS_KEY, JSON.stringify(updatedUsers));
       }
     }
 
     if (typeof window !== 'undefined') {
-      localStorage.setItem('chemSafeUser', JSON.stringify({
-        id: user.id,
-        email: user.email,
-        full_name: user.full_name,
-        role: user.role,
-        student_staff_id: user.student_staff_id || '',
-        department: user.department,
-        phone: user.phone || '',
-        assigned_lab_ids: user.assigned_lab_ids || ['lab-org-01']
-      }));
+      localStorage.setItem(
+        'chemSafeUser',
+        JSON.stringify({
+          id: user.id,
+          email: user.email,
+          full_name: user.full_name,
+          role: user.role,
+          student_staff_id: user.student_staff_id || '',
+          department: user.department || '',
+          phone: user.phone || '',
+          assigned_lab_ids: user.assigned_lab_ids || [],
+          must_change_password: Boolean(user.must_change_password),
+        })
+      );
     }
 
     return { success: true, user };
   },
 
   async updateUserRole(userId: string, newRole: UserRole, assignedLabs?: string[]): Promise<void> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        const updatePayload: Record<string, any> = { role: newRole };
-        if (assignedLabs !== undefined) {
-          updatePayload.assigned_lab_ids = assignedLabs;
-        }
-        await supabase.from('users').update(updatePayload).eq('id', userId);
-
-        if (assignedLabs !== undefined) {
-          await supabase.from('lab_members').delete().eq('user_id', userId);
-          const members = assignedLabs.map(labId => ({
-            user_id: userId,
-            lab_id: labId,
-            role_in_lab: newRole === 'staff' ? 'staff' : 'researcher'
-          }));
-          if (members.length > 0) {
-            await supabase.from('lab_members').insert(members);
-          }
-        }
-      } catch (e) {
-        console.error('Supabase updateUserRole error:', e);
+    if (getDatabaseMode() === 'cloud') {
+      const updatePayload: Record<string, any> = { role: newRole };
+      if (assignedLabs !== undefined) {
+        updatePayload.assigned_lab_ids = assignedLabs;
       }
+      const { error } = await supabase.from('users').update(updatePayload).eq('id', userId);
+      if (error) throw new Error(error.message);
+
+      if (assignedLabs !== undefined) {
+        await supabase.from('lab_members').delete().eq('user_id', userId);
+        const members = assignedLabs.map(labId => ({
+          user_id: userId,
+          lab_id: labId,
+          role_in_lab: newRole === 'staff' ? 'staff' : 'researcher',
+        }));
+        if (members.length > 0) {
+          await supabase.from('lab_members').insert(members);
+        }
+      }
+      return;
     }
 
     const users = await this.getUsers();
-    const updated = users.map(u => u.id === userId ? { 
-      ...u, 
-      role: newRole, 
-      assigned_lab_ids: assignedLabs !== undefined ? assignedLabs : u.assigned_lab_ids 
-    } : u);
+    const updated = users.map(u =>
+      u.id === userId
+        ? {
+            ...u,
+            role: newRole,
+            assigned_lab_ids: assignedLabs !== undefined ? assignedLabs : u.assigned_lab_ids,
+          }
+        : u
+    );
     if (typeof window !== 'undefined') {
       localStorage.setItem(USERS_KEY, JSON.stringify(updated));
     }
   },
 
   async updateUserStatus(userId: string, newStatus: UserStatus): Promise<void> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('users').update({ status: newStatus }).eq('id', userId);
-      } catch (e) {
-        console.error('Supabase updateUserStatus error:', e);
-      }
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('users').update({ status: newStatus }).eq('id', userId);
+      if (error) throw new Error(error.message);
+      return;
     }
 
     const users = await this.getUsers();
-    const updated = users.map(u => u.id === userId ? { ...u, status: newStatus } : u);
+    const updated = users.map(u => (u.id === userId ? { ...u, status: newStatus } : u));
     if (typeof window !== 'undefined') {
       localStorage.setItem(USERS_KEY, JSON.stringify(updated));
     }
@@ -359,26 +511,27 @@ export const hybridDB = {
   async updateUserProfile(
     userId: string,
     email: string,
-    updates: Partial<Pick<UserAccount, 'full_name' | 'student_staff_id' | 'department' | 'phone' | 'password_hash' | 'salt'>>
+    updates: Partial<
+      Pick<
+        UserAccount,
+        'full_name' | 'student_staff_id' | 'department' | 'phone' | 'password_hash' | 'salt' | 'must_change_password'
+      >
+    >
   ): Promise<void> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('users').update(updates).eq('id', userId);
-      } catch (e) {
-        console.error('Supabase updateUserProfile error:', e);
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('users').update(updates).eq('id', userId);
+      if (error) throw new Error(error.message);
+    } else {
+      const users = await this.getUsers();
+      const updated = users.map(u =>
+        u.id === userId || u.email.toLowerCase() === email.toLowerCase() ? { ...u, ...updates } : u
+      );
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(USERS_KEY, JSON.stringify(updated));
       }
     }
 
-    const users = await this.getUsers();
-    const updated = users.map(u =>
-      (u.id === userId || u.email.toLowerCase() === email.toLowerCase())
-        ? { ...u, ...updates }
-        : u
-    );
-
     if (typeof window !== 'undefined') {
-      localStorage.setItem(USERS_KEY, JSON.stringify(updated));
       const sessionRaw = localStorage.getItem('chemSafeUser');
       if (sessionRaw) {
         try {
@@ -393,19 +546,24 @@ export const hybridDB = {
   // ==========================================
   // 3. CHEMICALS INVENTORY (สารเคมีแยกตามแล็บ)
   // ==========================================
-  async getChemicals(labId?: string): Promise<(ChemicalItem & { lab_id?: string; expire_date?: string; lot_no?: string })[]> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        let q = supabase.from('chemicals').select('*').order('created_at', { ascending: false });
-        if (labId && labId !== 'all') {
-          q = q.eq('lab_id', labId);
-        }
-        const { data, error } = await q;
-        if (!error && data && data.length > 0) return data;
-      } catch (e) {
-        console.warn('Supabase getChemicals error, falling back to local:', e);
+  async getMasterChemicalTemplates(): Promise<ChemicalItem[]> {
+    return getPublicReferenceChemicals();
+  },
+
+  async getChemicals(
+    labId?: string
+  ): Promise<(ChemicalItem & { lab_id?: string; expire_date?: string; lot_no?: string })[]> {
+    if (getDatabaseMode() === 'cloud') {
+      let q = supabase.from('chemicals').select('*').order('created_at', { ascending: false });
+      if (labId && labId !== 'all') {
+        q = q.eq('lab_id', labId);
       }
+      const { data, error } = await q;
+      if (error) {
+        console.error('Supabase getChemicals error:', error.message);
+        return [];
+      }
+      return data || [];
     }
 
     let items: any[] = [];
@@ -413,7 +571,9 @@ export const hybridDB = {
       ensureCleanLocalCatalog();
       const saved = localStorage.getItem(CHEMICALS_KEY);
       if (saved) {
-        try { items = JSON.parse(saved); } catch (e) {}
+        try {
+          items = JSON.parse(saved);
+        } catch (e) {}
       } else {
         items = BIG_CHEMICAL_CATALOG;
         localStorage.setItem(CHEMICALS_KEY, JSON.stringify(BIG_CHEMICAL_CATALOG));
@@ -428,41 +588,13 @@ export const hybridDB = {
     return items;
   },
 
-  async getMasterChemicalTemplates(): Promise<(ChemicalItem & { lab_id?: string; expire_date?: string; lot_no?: string })[]> {
-    const all = await this.getChemicals();
-    const map = new Map<string, any>();
+  async addChemical(chem: Omit<ChemicalItem, 'id'> & { lab_id: string }): Promise<any> {
+    const newChem = { ...chem, id: `chem-${Date.now()}` };
 
-    // Priority 1: Base seed catalog (50 items)
-    for (const c of BIG_CHEMICAL_CATALOG) {
-      const key = (c.cas_number || c.formula || c.name_th).toLowerCase().trim();
-      if (!map.has(key)) {
-        map.set(key, { ...c });
-      }
-    }
-
-    // Priority 2: Any chemical in DB/LocalStorage
-    for (const c of all) {
-      const key = (c.cas_number || c.formula || c.name_th).toLowerCase().trim();
-      if (!map.has(key)) {
-        map.set(key, { ...c });
-      }
-    }
-
-    return Array.from(map.values());
-  },
-
-  async addChemical(chem: Omit<ChemicalItem, 'id'> & { lab_id?: string; expire_date?: string; lot_no?: string }): Promise<ChemicalItem> {
-    const newId = `chem-${Date.now()}`;
-    const activeLab = chem.lab_id || this.getActiveLabId();
-    const newChem = { ...chem, id: newId, lab_id: activeLab };
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-
-    if (isCloud) {
-      try {
-        await supabase.from('chemicals').insert([newChem]);
-      } catch (e) {
-        console.error('Supabase addChemical error:', e);
-      }
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('chemicals').insert([newChem]);
+      if (error) throw new Error(error.message);
+      return newChem;
     }
 
     const items = await this.getChemicals();
@@ -473,31 +605,25 @@ export const hybridDB = {
     return newChem;
   },
 
-  async updateChemical(id: string, updates: Partial<ChemicalItem & { lab_id?: string; expire_date?: string }>): Promise<void> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('chemicals').update(updates).eq('id', id);
-      } catch (e) {
-        console.error('Supabase updateChemical error:', e);
-      }
+  async updateChemical(id: string, updates: Partial<ChemicalItem> & { lab_id?: string }): Promise<void> {
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('chemicals').update(updates).eq('id', id);
+      if (error) throw new Error(error.message);
+      return;
     }
 
     const items = await this.getChemicals();
-    const updated = items.map(c => c.id === id ? { ...c, ...updates } : c);
+    const updated = items.map(c => (c.id === id ? { ...c, ...updates } : c));
     if (typeof window !== 'undefined') {
       localStorage.setItem(CHEMICALS_KEY, JSON.stringify(updated));
     }
   },
 
   async deleteChemical(id: string): Promise<void> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('chemicals').delete().eq('id', id);
-      } catch (e) {
-        console.error('Supabase deleteChemical error:', e);
-      }
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('chemicals').delete().eq('id', id);
+      if (error) throw new Error(error.message);
+      return;
     }
 
     const items = await this.getChemicals();
@@ -508,119 +634,103 @@ export const hybridDB = {
   },
 
   // ==========================================
-  // 4. REQUISITIONS WORKFLOW (ระบบขอเบิกสารเคมี)
+  // 4. REQUISITIONS (ระบบขอเบิก-อนุมัติสารเคมี)
   // ==========================================
   async getRequisitions(labId?: string): Promise<RequisitionItem[]> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        let q = supabase.from('requisitions').select('*').order('created_at', { ascending: false });
-        if (labId && labId !== 'all') {
-          q = q.eq('lab_id', labId);
-        }
-        const { data, error } = await q;
-        if (!error && data && data.length > 0) return data;
-      } catch (e) {
-        console.warn('Supabase getRequisitions error, falling back to local:', e);
+    if (getDatabaseMode() === 'cloud') {
+      let q = supabase.from('requisitions').select('*').order('created_at', { ascending: false });
+      if (labId && labId !== 'all') {
+        q = q.eq('lab_id', labId);
       }
+      const { data, error } = await q;
+      if (error) {
+        console.error('Supabase getRequisitions error:', error.message);
+        return [];
+      }
+      return data || [];
     }
 
-    let list: RequisitionItem[] = [];
+    let reqs: RequisitionItem[] = [];
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem(REQUISITIONS_KEY);
       if (saved) {
-        try { list = JSON.parse(saved); } catch (e) {}
+        try {
+          reqs = JSON.parse(saved);
+        } catch (e) {}
       } else {
-        list = SEED_REQUISITIONS;
+        reqs = SEED_REQUISITIONS;
         localStorage.setItem(REQUISITIONS_KEY, JSON.stringify(SEED_REQUISITIONS));
       }
     } else {
-      list = SEED_REQUISITIONS;
+      reqs = SEED_REQUISITIONS;
     }
 
     if (labId && labId !== 'all') {
-      return list.filter(r => r.lab_id === labId);
+      return reqs.filter(r => r.lab_id === labId);
     }
-    return list;
+    return reqs;
   },
 
-  async createRequisition(data: {
-    requester_id: string;
-    requester_name: string;
-    requester_email: string;
-    lab_id: string;
-    lab_name: string;
-    chemical_id: string;
-    chemical_name: string;
-    chemical_formula: string;
-    amount_requested: number;
-    unit: string;
-    purpose: string;
-  }): Promise<RequisitionItem> {
+  async createRequisition(
+    data: Omit<RequisitionItem, 'id' | 'requisition_no' | 'status' | 'created_at'>
+  ): Promise<RequisitionItem> {
+    const reqs = await this.getRequisitions();
     const newReq: RequisitionItem = {
-      id: `req-${Date.now()}`,
-      requisition_no: `REQ-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
       ...data,
+      requester_id: data.requester_id || (null as any),
+      id: `req-${Date.now()}`,
+      requisition_no: `REQ-${new Date().getFullYear()}-${String(reqs.length + 1).padStart(3, '0')}`,
       status: 'pending',
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
     };
 
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('requisitions').insert([newReq]);
-      } catch (e) {
-        console.error('Supabase createRequisition error:', e);
-      }
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('requisitions').insert([newReq]);
+      if (error) throw new Error(error.message);
+      return newReq;
     }
 
-    const list = await this.getRequisitions();
-    const updated = [newReq, ...list];
+    const updated = [newReq, ...reqs];
     if (typeof window !== 'undefined') {
       localStorage.setItem(REQUISITIONS_KEY, JSON.stringify(updated));
     }
     return newReq;
   },
 
-  async updateRequisitionStatus(reqId: string, status: RequisitionStatus, approvedBy?: string, reason?: string): Promise<void> {
-    const list = await this.getRequisitions();
-    const req = list.find(r => r.id === reqId);
-    if (!req) return;
+  async updateRequisitionStatus(
+    reqId: string,
+    status: RequisitionStatus,
+    approverName?: string,
+    rejectionReason?: string
+  ): Promise<void> {
+    const reqs = await this.getRequisitions();
+    const targetReq = reqs.find(r => r.id === reqId);
+    if (!targetReq) return;
 
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('requisitions').update({
-          status,
-          approved_by: approvedBy || req.approved_by,
-          rejection_reason: reason || req.rejection_reason,
-          updated_at: new Date().toISOString()
-        }).eq('id', reqId);
-      } catch (e) {
-        console.error('Supabase updateRequisitionStatus error:', e);
+    const updates: Partial<RequisitionItem> = {
+      status,
+      approved_by: approverName || targetReq.approved_by,
+      rejection_reason: rejectionReason,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('requisitions').update(updates).eq('id', reqId);
+      if (error) throw new Error(error.message);
+    } else {
+      const updatedList = reqs.map(r => (r.id === reqId ? { ...r, ...updates } : r));
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(REQUISITIONS_KEY, JSON.stringify(updatedList));
       }
     }
 
-    const updated = list.map(r => r.id === reqId ? {
-      ...r,
-      status,
-      approved_by: approvedBy || r.approved_by,
-      rejection_reason: reason || r.rejection_reason,
-      updated_at: new Date().toISOString()
-    } : r);
-
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(REQUISITIONS_KEY, JSON.stringify(updated));
-    }
-
-    // หากเป็นการจ่ายสาร (Dispensed) ให้ตัดสต๊อกจริง
     if (status === 'dispensed') {
       await this.deductStock(
-        req.chemical_id, 
-        req.amount_requested, 
-        req.requester_email, 
-        `[คำขอเบิก ${req.requisition_no}] ${req.purpose}`,
-        req.lab_id
+        targetReq.chemical_id,
+        targetReq.amount_requested,
+        `${targetReq.requester_name} (อนุมัติโดย: ${approverName || 'เจ้าหน้าที่'})`,
+        `[ใบเบิก ${targetReq.requisition_no}] ${targetReq.purpose}`,
+        targetReq.lab_id
       );
     }
   },
@@ -629,9 +739,9 @@ export const hybridDB = {
   // 5. STOCK DEDUCTION & AUDIT TRAIL
   // ==========================================
   async deductStock(
-    chemId: string, 
-    amount: number, 
-    userEmail: string, 
+    chemId: string,
+    amount: number,
+    userEmail: string,
     purpose: string = 'ทดลองปฏิบัติการ',
     labId?: string
   ): Promise<{ success: boolean; remaining: number }> {
@@ -644,24 +754,21 @@ export const hybridDB = {
 
     const newLog = {
       id: `log-${Date.now()}`,
-      lab_id: labId || chem.lab_id || 'lab-org-01',
+      lab_id: labId || chem.lab_id || null,
       chemical_id: chemId,
       chemical_name: chem.name_th,
       chemical_formula: chem.formula,
       amount: `-${amount}`,
       unit: chem.unit,
-      action_by: userEmail || 'นักวิจัยในห้องแล็บ',
+      action_by: userEmail || 'ผู้ดูแลห้องปฏิบัติการ',
       purpose,
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
     };
 
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('usage_logs').insert([newLog]);
-      } catch (e) {
-        console.error('Supabase log insert error:', e);
-      }
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('usage_logs').insert([newLog]);
+      if (error) console.error('Supabase log insert error:', error.message);
+      return { success: true, remaining: newQty };
     }
 
     if (typeof window !== 'undefined') {
@@ -674,9 +781,9 @@ export const hybridDB = {
   },
 
   async restockChemical(
-    chemId: string, 
-    amount: number, 
-    userEmail: string, 
+    chemId: string,
+    amount: number,
+    userEmail: string,
     note: string = 'เติมสารเคมีเข้าคลัง (Restock)',
     labId?: string
   ): Promise<{ success: boolean; newQuantity: number }> {
@@ -689,24 +796,21 @@ export const hybridDB = {
 
     const newLog = {
       id: `log-${Date.now()}`,
-      lab_id: labId || chem.lab_id || 'lab-org-01',
+      lab_id: labId || chem.lab_id || null,
       chemical_id: chemId,
       chemical_name: chem.name_th,
       chemical_formula: chem.formula,
       amount: `+${amount}`,
       unit: chem.unit,
-      action_by: userEmail || 'เจ้าหน้าที่ห้องแล็บ',
+      action_by: userEmail || 'ผู้ดูแลห้องปฏิบัติการ',
       purpose: `[เติมสารเข้าคลัง] ${note}`,
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
     };
 
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('usage_logs').insert([newLog]);
-      } catch (e) {
-        console.error('Supabase restock log error:', e);
-      }
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('usage_logs').insert([newLog]);
+      if (error) console.error('Supabase restock log error:', error.message);
+      return { success: true, newQuantity: newQty };
     }
 
     if (typeof window !== 'undefined') {
@@ -719,25 +823,26 @@ export const hybridDB = {
   },
 
   async getUsageLogs(labId?: string): Promise<any[]> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        let q = supabase.from('usage_logs').select('*').order('created_at', { ascending: false });
-        if (labId && labId !== 'all') {
-          q = q.eq('lab_id', labId);
-        }
-        const { data, error } = await q;
-        if (!error && data && data.length > 0) return data;
-      } catch (e) {
-        console.warn('Supabase getUsageLogs error:', e);
+    if (getDatabaseMode() === 'cloud') {
+      let q = supabase.from('usage_logs').select('*').order('created_at', { ascending: false });
+      if (labId && labId !== 'all') {
+        q = q.eq('lab_id', labId);
       }
+      const { data, error } = await q;
+      if (error) {
+        console.error('Supabase getUsageLogs error:', error.message);
+        return [];
+      }
+      return data || [];
     }
 
     let logs: any[] = [];
     if (typeof window !== 'undefined') {
       const savedLogs = localStorage.getItem(USAGE_LOGS_KEY);
       if (savedLogs) {
-        try { logs = JSON.parse(savedLogs); } catch (e) {}
+        try {
+          logs = JSON.parse(savedLogs);
+        } catch (e) {}
       }
     }
     if (labId && labId !== 'all') {
@@ -747,50 +852,28 @@ export const hybridDB = {
   },
 
   // ==========================================
-  // 6. STAFF & ADMIN LAB ACTIONS
-  // ==========================================
-  async createLabByStaff(
-    labData: Omit<Laboratory, 'id' | 'is_active'>, 
-    staffUserId: string
-  ): Promise<Laboratory> {
-    const newLab = await this.addLab(labData);
-    
-    // ผูกสิทธิ์ Staff คนที่สร้างให้เป็นผู้ดูแลห้องแล็บนี้ทันที
-    const users = await this.getUsers();
-    const staffUser = users.find(u => u.id === staffUserId);
-    if (staffUser) {
-      const currentLabs = staffUser.assigned_lab_ids || [];
-      if (!currentLabs.includes(newLab.id)) {
-        await this.updateUserRole(staffUserId, staffUser.role, [...currentLabs, newLab.id]);
-      }
-    }
-    
-    this.setActiveLabId(newLab.id);
-    return newLab;
-  },
-
-  // ==========================================
-  // 7. HELPDESK & SUPPORT TICKETS (ระบบช่วยเหลือหลังบ้าน)
+  // 6. HELPDESK & SUPPORT TICKETS
   // ==========================================
   async getTickets(filter?: { user_id?: string; status?: string }): Promise<any[]> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        let q = supabase.from('support_tickets').select('*').order('created_at', { ascending: false });
-        if (filter?.user_id) q = q.eq('user_id', filter.user_id);
-        if (filter?.status && filter.status !== 'all') q = q.eq('status', filter.status);
-        const { data, error } = await q;
-        if (!error && data && data.length > 0) return data;
-      } catch (e) {
-        console.warn('Supabase getTickets error:', e);
+    if (getDatabaseMode() === 'cloud') {
+      let q = supabase.from('support_tickets').select('*').order('created_at', { ascending: false });
+      if (filter?.user_id) q = q.eq('user_id', filter.user_id);
+      if (filter?.status && filter.status !== 'all') q = q.eq('status', filter.status);
+      const { data, error } = await q;
+      if (error) {
+        console.error('Supabase getTickets error:', error.message);
+        return [];
       }
+      return data || [];
     }
 
     let tickets: any[] = [];
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem(TICKETS_KEY);
       if (saved) {
-        try { tickets = JSON.parse(saved); } catch (e) {}
+        try {
+          tickets = JSON.parse(saved);
+        } catch (e) {}
       } else {
         tickets = SEED_TICKETS;
         localStorage.setItem(TICKETS_KEY, JSON.stringify(SEED_TICKETS));
@@ -819,19 +902,18 @@ export const hybridDB = {
     const tickets = await this.getTickets();
     const newTicket = {
       ...data,
+      user_id: data.user_id || null,
+      lab_id: data.lab_id || null,
       id: `tck-${Date.now()}`,
-      ticket_no: `TCK-2026-${String(tickets.length + 1).padStart(3, '0')}`,
+      ticket_no: `TCK-${new Date().getFullYear()}-${String(tickets.length + 1).padStart(3, '0')}`,
       status: 'open',
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
     };
 
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('support_tickets').insert([newTicket]);
-      } catch (e) {
-        console.error('Supabase createTicket error:', e);
-      }
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('support_tickets').insert([newTicket]);
+      if (error) throw new Error(error.message);
+      return newTicket;
     }
 
     const updated = [newTicket, ...tickets];
@@ -841,36 +923,47 @@ export const hybridDB = {
     return newTicket;
   },
 
-  async updateTicketResponse(ticketId: string, response: string, responderName: string, status: any = 'resolved'): Promise<void> {
-    const isCloud = isSupabaseConfigured && getDatabaseMode() === 'cloud';
-    if (isCloud) {
-      try {
-        await supabase.from('support_tickets').update({
+  async updateTicketResponse(
+    ticketId: string,
+    response: string,
+    responderName: string,
+    status: any = 'resolved'
+  ): Promise<void> {
+    const updatedAt = new Date().toISOString();
+
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase
+        .from('support_tickets')
+        .update({
           admin_response: response,
           responded_by: responderName,
           status,
-          updated_at: new Date().toISOString()
-        }).eq('id', ticketId);
-      } catch (e) {
-        console.error('Supabase updateTicketResponse error:', e);
-      }
+          updated_at: updatedAt,
+        })
+        .eq('id', ticketId);
+      if (error) throw new Error(error.message);
+      return;
     }
 
     const tickets = await this.getTickets();
-    const updated = tickets.map(t => t.id === ticketId ? {
-      ...t,
-      admin_response: response,
-      responded_by: responderName,
-      status,
-      updated_at: new Date().toISOString()
-    } : t);
+    const updated = tickets.map(t =>
+      t.id === ticketId
+        ? {
+            ...t,
+            admin_response: response,
+            responded_by: responderName,
+            status,
+            updated_at: updatedAt,
+          }
+        : t
+    );
     if (typeof window !== 'undefined') {
       localStorage.setItem(TICKETS_KEY, JSON.stringify(updated));
     }
   },
 
   // ==========================================
-  // 8. MOCK DATA RESET UTILITY (เฉพาะโหมดทดสอบ Local/Mock)
+  // 7. MOCK DATA RESET UTILITY (Test / Demo Only)
   // ==========================================
   resetMockData(): void {
     if (typeof window === 'undefined' || !isMockDatabaseMode()) return;
@@ -882,5 +975,5 @@ export const hybridDB = {
     localStorage.removeItem(USAGE_LOGS_KEY);
     localStorage.setItem(ACTIVE_LAB_KEY, SEED_LABS[0].id);
     localStorage.setItem(SEED_VERSION_KEY, CURRENT_SEED_VERSION);
-  }
+  },
 };

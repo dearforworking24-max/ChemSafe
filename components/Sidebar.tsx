@@ -43,41 +43,46 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
   useEffect(() => {
     setIsMockMode(isMockDatabaseMode());
     async function loadData() {
-      const labsData = await hybridDB.getLabs();
-      setLabs(labsData);
-      const currentLab = hybridDB.getActiveLabId();
-      setActiveLabId(currentLab);
-
       const userSession = localStorage.getItem('chemSafeUser');
-      if (userSession) {
-        try {
-          const parsed = JSON.parse(userSession);
-          setIsLoggedIn(true);
-          const role = parsed.role || 'guest';
-          setUserRole(role);
-          setUserName(parsed.full_name || parsed.email);
-          setUserEmail(parsed.email || '');
-
-          // Check pending requisitions for Staff (across their assigned labs)
-          if (role === 'staff') {
-            const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
-            if (assignedIds.length > 0 && !assignedIds.includes(currentLab)) {
-              hybridDB.setActiveLabId(assignedIds[0]);
-              setActiveLabId(assignedIds[0]);
-            }
-            const reqs = await hybridDB.getRequisitions();
-            const pending = reqs.filter(r => assignedIds.includes(r.lab_id) && r.status === 'pending').length;
-            setPendingReqCount(pending);
-          }
-
-          // Check open support tickets for Superadmin
-          if (role === 'superadmin') {
-            const tickets = await hybridDB.getTickets();
-            const openCount = tickets.filter((t: any) => t.status === 'open').length;
-            setOpenTicketCount(openCount);
-          }
-        } catch (e) {}
+      if (!userSession) {
+        setIsLoggedIn(false);
+        setUserRole('guest');
+        setLabs([]);
+        return;
       }
+
+      try {
+        const parsed = JSON.parse(userSession);
+        setIsLoggedIn(true);
+        const role = parsed.role || 'guest';
+        setUserRole(role);
+        setUserName(parsed.full_name || parsed.email);
+        setUserEmail(parsed.email || '');
+
+        const labsData = await hybridDB.getLabs();
+        setLabs(labsData);
+        const currentLab = hybridDB.getActiveLabId();
+        setActiveLabId(currentLab);
+
+        // Check pending requisitions for Staff (across their assigned labs)
+        if (role === 'staff') {
+          const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
+          if (assignedIds.length > 0 && !assignedIds.includes(currentLab)) {
+            hybridDB.setActiveLabId(assignedIds[0]);
+            setActiveLabId(assignedIds[0]);
+          }
+          const reqs = await hybridDB.getRequisitions();
+          const pending = reqs.filter(r => assignedIds.includes(r.lab_id) && r.status === 'pending').length;
+          setPendingReqCount(pending);
+        }
+
+        // Check open support tickets for Superadmin
+        if (role === 'superadmin') {
+          const tickets = await hybridDB.getTickets();
+          const openCount = tickets.filter((t: any) => t.status === 'open').length;
+          setOpenTicketCount(openCount);
+        }
+      } catch (e) {}
     }
     loadData();
   }, [pathname, currentTab]);
@@ -308,6 +313,12 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
                     <span>ประวัติ Audit Trail</span>
                   </span>
                 </Link>
+                <Link href="/admin?tab=members" onClick={onClose} className={navItemClass('/admin?tab=members')}>
+                  <span className="flex items-center gap-2.5">
+                    <Users size={16} className="text-[#149b5f]" />
+                    <span>สมาชิกในห้องแล็บ & ออกรหัส</span>
+                  </span>
+                </Link>
               </div>
             </>
           )}
@@ -484,16 +495,9 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
               <Link
                 href="/login"
                 onClick={onClose}
-                className="w-full bg-[#149b5f] hover:bg-emerald-600 text-white font-bold py-2 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm"
+                className="w-full bg-[#149b5f] hover:bg-emerald-600 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm"
               >
-                <LogIn size={14} /> เข้าสู่ระบบ (Login)
-              </Link>
-              <Link
-                href="/register"
-                onClick={onClose}
-                className="w-full bg-white dark:bg-[#11141c] hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold py-1.5 rounded-xl text-xs flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 transition-all"
-              >
-                <UserPlus size={13} /> สมัครสมาชิก
+                <LogIn size={14} /> เข้าสู่ระบบสมาชิกแล็บ
               </Link>
             </div>
           )}

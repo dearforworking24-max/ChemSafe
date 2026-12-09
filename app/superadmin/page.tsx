@@ -5,7 +5,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { hybridDB } from '@/lib/supabase';
 import { 
   Laboratory, UserAccount, UserRole, UserStatus, SupportTicket,
-  RequisitionItem, BIG_CHEMICAL_CATALOG
+  RequisitionItem, BIG_CHEMICAL_CATALOG, generateTempPassword
 } from '@/lib/multi-lab-engine';
 import { ChemicalItem } from '@/lib/chemical-engine';
 import { 
@@ -60,6 +60,22 @@ export default function SuperadminPage() {
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [selectedStaffUser, setSelectedStaffUser] = useState<UserAccount | null>(null);
   const [selectedLabIds, setSelectedLabIds] = useState<string[]>([]);
+
+  // Admin Provision User / Lab Owner Modal State
+  const [isProvisionModalOpen, setIsProvisionModalOpen] = useState(false);
+  const [provEmail, setProvEmail] = useState('');
+  const [provName, setProvName] = useState('');
+  const [provRole, setProvRole] = useState<'staff' | 'student'>('staff');
+  const [provLabIds, setProvLabIds] = useState<string[]>([]);
+  const [provTempPass, setProvTempPass] = useState('');
+  const [provError, setProvError] = useState<string | null>(null);
+  const [isProvisioning, setIsProvisioning] = useState(false);
+  const [adminIssuedCreds, setAdminIssuedCreds] = useState<{
+    email: string;
+    role: string;
+    tempPassword?: string;
+    note: string;
+  } | null>(null);
 
   // Ticket Response State
   const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
@@ -202,6 +218,74 @@ export default function SuperadminPage() {
   const handleToggleUserStatus = async (userId: string, currentStatus: UserStatus) => {
     const nextStatus: UserStatus = currentStatus === 'active' ? 'suspended' : 'active';
     await hybridDB.updateUserStatus(userId, nextStatus);
+    await loadAllData();
+  };
+
+  const handleOpenProvisionModal = () => {
+    setProvEmail('');
+    setProvName('');
+    setProvRole('staff');
+    setProvLabIds(labs[0] ? [labs[0].id] : []);
+    setProvTempPass(generateTempPassword(8));
+    setProvError(null);
+    setIsProvisionModalOpen(true);
+  };
+
+  const toggleProvLab = (labId: string) => {
+    if (provLabIds.includes(labId)) {
+      setProvLabIds(provLabIds.filter(id => id !== labId));
+    } else {
+      setProvLabIds([...provLabIds, labId]);
+    }
+  };
+
+  const handleAdminProvisionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProvError(null);
+    if (provTempPass.trim().length < 6) {
+      setProvError('รหัสผ่านชั่วคราวต้องมีอย่างน้อย 6 ตัวอักษร');
+      return;
+    }
+    setIsProvisioning(true);
+    try {
+      const res = await hybridDB.provisionLabUser({
+        email: provEmail,
+        full_name: provName,
+        role: provRole,
+        lab_ids: provLabIds,
+        temp_password: provTempPass.trim(),
+      });
+      if (!res.success) {
+        setProvError(res.message || 'ไม่สามารถสร้างบัญชีได้');
+      } else {
+        setIsProvisionModalOpen(false);
+        setAdminIssuedCreds({
+          email: provEmail.trim().toLowerCase(),
+          role: provRole === 'staff' ? 'ผู้ดูแลห้องแล็บ (Staff)' : 'ผู้ใช้งานแล็บ (Lab User)',
+          tempPassword: res.alreadyExisted ? undefined : provTempPass.trim(),
+          note: res.alreadyExisted
+            ? res.message || 'อัปเดตสิทธิ์เข้าห้องแล็บให้บัญชีเดิมแล้ว'
+            : 'ระบบจะบังคับให้ผู้ใช้ตั้งรหัสผ่านใหม่และกรอกข้อมูลส่วนตัวทันทีเมื่อล็อกอินครั้งแรก',
+        });
+        await loadAllData();
+      }
+    } catch (err: any) {
+      setProvError(err.message || 'เกิดข้อผิดพลาด');
+    } finally {
+      setIsProvisioning(false);
+    }
+  };
+
+  const handleAdminResetPassword = async (user: UserAccount) => {
+    const fresh = generateTempPassword(8);
+    if (!confirm(`ต้องการออกรหัสผ่านชั่วคราวใหม่ให้ "${user.full_name}" (${user.email}) ใช่หรือไม่?`)) return;
+    await hybridDB.resetUserTempPassword(user.id, fresh);
+    setAdminIssuedCreds({
+      email: user.email,
+      role: user.role === 'staff' ? 'ผู้ดูแลห้องแล็บ (Staff)' : 'ผู้ใช้งานแล็บ (Lab User)',
+      tempPassword: fresh,
+      note: `รีเซ็ตรหัสผ่านชั่วคราวให้ ${user.full_name} เรียบร้อยแล้ว`,
+    });
     await loadAllData();
   };
 
@@ -687,16 +771,55 @@ export default function SuperadminPage() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* TAB 3: USERS & RBAC MANAGEMENT (Model A Appointment)          */}
+        {/* TAB 3: USERS & RBAC MANAGEMENT (Direct Provisioning)          */}
         {/* ------------------------------------------------------------- */}
         {activeTab === 'users' && (
           <div className="space-y-6 animate-in fade-in duration-200">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">จัดการผู้ใช้งานและแต่งตั้งผู้ดูแลห้องปฏิบัติการ (RBAC)</h2>
-                <p className="text-xs text-slate-500">สมาชิกที่สมัครใหม่จะเป็นผู้ใช้งานแล็บ (Lab User) โดยผู้ดูแลระบบสามารถเลื่อนสิทธิ์เป็นผู้ดูแลแล็บ (Staff) และผูกห้องแล็บที่รับผิดชอบได้ที่นี่</p>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">จัดการบัญชีผู้ใช้และออกรหัสเจ้าของห้องปฏิบัติการ</h2>
+                <p className="text-xs text-slate-500">ระบบปิดการสมัครสมาชิกสาธารณะ แอดมินสามารถออกบัญชีเจ้าของแล็บ (Staff) หรือผู้ใช้แล็บพร้อมรหัสผ่านชั่วคราวได้ที่นี่</p>
               </div>
+              <button
+                onClick={handleOpenProvisionModal}
+                className="bg-purple-600 hover:bg-purple-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
+              >
+                <UserPlus size={15} /> + ออกบัญชีผู้ใช้ / เจ้าของแล็บ
+              </button>
             </div>
+
+            {adminIssuedCreds && (
+              <div className="bg-purple-50 dark:bg-purple-950/35 border border-purple-300 dark:border-purple-700/70 rounded-2xl p-5 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <strong className="text-purple-900 dark:text-purple-200 text-sm">🔑 ข้อมูลบัญชีสำหรับส่งมอบให้ผู้ใช้งาน ({adminIssuedCreds.role})</strong>
+                  <button onClick={() => setAdminIssuedCreds(null)} className="text-slate-400 hover:text-slate-600">
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="bg-white dark:bg-[#0b0e16] border border-purple-200 dark:border-purple-800/60 rounded-xl p-3 font-mono space-y-1">
+                  <p>อีเมลเข้าสู่ระบบ: <strong className="text-purple-700 dark:text-purple-300">{adminIssuedCreds.email}</strong></p>
+                  {adminIssuedCreds.tempPassword && (
+                    <p>รหัสผ่านชั่วคราว: <strong className="text-amber-600 dark:text-amber-400 text-sm">{adminIssuedCreds.tempPassword}</strong></p>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-purple-800 dark:text-purple-300">{adminIssuedCreds.note}</span>
+                  {adminIssuedCreds.tempPassword && (
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(
+                          `บัญชีเข้าใช้งาน ChemSafe (${adminIssuedCreds.role})\nอีเมล: ${adminIssuedCreds.email}\nรหัสผ่านชั่วคราว: ${adminIssuedCreds.tempPassword}`
+                        );
+                        alert('คัดลอกข้อมูลบัญชีแล้ว');
+                      }}
+                      className="bg-purple-600 hover:bg-purple-500 text-white font-bold px-3.5 py-1.5 rounded-xl text-xs cursor-pointer shrink-0"
+                    >
+                      คัดลอกรหัสส่งให้ผู้ใช้
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800/90 rounded-3xl overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
@@ -706,9 +829,9 @@ export default function SuperadminPage() {
                       <th className="p-4">ชื่อ - นามสกุล</th>
                       <th className="p-4">อีเมล / รหัสประจำตัว</th>
                       <th className="p-4">บทบาท (Role)</th>
-                      <th className="p-4">ห้องแล็บที่ดูแล (เฉพาะ Staff)</th>
+                      <th className="p-4">ห้องแล็บที่สังกัด / ดูแล</th>
                       <th className="p-4">สถานะบัญชี</th>
-                      <th className="p-4 text-right">วันที่ลงทะเบียน</th>
+                      <th className="p-4 text-right">การจัดการรหัสผ่าน</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
@@ -746,7 +869,9 @@ export default function SuperadminPage() {
                             </select>
                           </td>
                           <td className="p-4">
-                            {user.role === 'staff' ? (
+                            {user.role === 'superadmin' ? (
+                              <span className="text-[11px] text-purple-600 dark:text-purple-400 font-semibold">ควบคุมทุกห้องแล็บ</span>
+                            ) : (
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {assignedLabObjects.length > 0 ? (
                                   assignedLabObjects.map(l => (
@@ -764,29 +889,37 @@ export default function SuperadminPage() {
                                   แก้ไขแล็บ
                                 </button>
                               </div>
-                            ) : user.role === 'superadmin' ? (
-                              <span className="text-[11px] text-purple-600 dark:text-purple-400 font-semibold">ควบคุมทุกห้องแล็บ</span>
-                            ) : (
-                              <span className="text-slate-400">-</span>
                             )}
                           </td>
                           <td className="p-4">
-                            <button
-                              disabled={isSelf}
-                              onClick={() => handleToggleUserStatus(user.id, user.status)}
-                              className={`px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
-                                user.status === 'active'
-                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60'
-                                  : 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300 border border-red-200 dark:border-red-800/60'
-                              }`}
-                            >
-                              {user.status === 'active' ? '✓ ปกติ (Active)' : '✕ ระงับสิทธิ์'}
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                disabled={isSelf}
+                                onClick={() => handleToggleUserStatus(user.id, user.status)}
+                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                                  user.status === 'active'
+                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60'
+                                    : 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300 border border-red-200 dark:border-red-800/60'
+                                }`}
+                              >
+                                {user.status === 'active' ? '✓ ปกติ' : '✕ ระงับสิทธิ์'}
+                              </button>
+                              {user.must_change_password && (
+                                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">⏳ รอเปลี่ยนรหัส</span>
+                              )}
+                            </div>
                           </td>
                           <td className="p-4 text-right">
-                            <span className="text-slate-400 text-[10px]">
-                              {new Date(user.created_at).toLocaleDateString('th-TH')}
-                            </span>
+                            {!isSelf ? (
+                              <button
+                                onClick={() => handleAdminResetPassword(user)}
+                                className="text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer"
+                              >
+                                รีเซ็ตรหัสชั่วคราว
+                              </button>
+                            ) : (
+                              <span className="text-slate-400 text-[10px]">-</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1083,6 +1216,124 @@ export default function SuperadminPage() {
                 บันทึกการมอบหมาย
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* MODAL: ADMIN PROVISION NEW STAFF / LAB USER                   */}
+      {/* ------------------------------------------------------------- */}
+      {isProvisionModalOpen && (
+        <div className="fixed inset-0 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <h3 className="font-bold text-slate-900 dark:text-white text-sm flex items-center gap-2">
+                <UserPlus size={16} className="text-purple-500" /> ออกบัญชีผู้ใช้ / เจ้าของห้องแล็บใหม่
+              </h3>
+              <button onClick={() => setIsProvisionModalOpen(false)} className="text-slate-400 hover:text-slate-700">
+                <X size={18} />
+              </button>
+            </div>
+
+            {provError && (
+              <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 p-3 rounded-xl text-red-600 dark:text-red-300">
+                {provError}
+              </div>
+            )}
+
+            <form onSubmit={handleAdminProvisionSubmit} className="space-y-3.5">
+              <div>
+                <label className="font-bold block mb-1">บทบาทบัญชีที่ต้องการออก *</label>
+                <select
+                  value={provRole}
+                  onChange={e => setProvRole(e.target.value as 'staff' | 'student')}
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2.5 font-bold"
+                >
+                  <option value="staff">👩‍🔬 เจ้าของห้อง / ผู้ดูแลแล็บ (Staff)</option>
+                  <option value="student">🧪 ผู้ใช้งานห้องแล็บ (Lab User)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="font-bold block mb-1">อีเมลเข้าใช้งาน *</label>
+                <input
+                  type="email"
+                  required
+                  placeholder="staff@rsu.ac.th"
+                  value={provEmail}
+                  onChange={e => setProvEmail(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
+                />
+              </div>
+
+              <div>
+                <label className="font-bold block mb-1">ชื่อเรียกเบื้องต้น (ผู้ใช้แก้ไขเองเมื่อล็อกอินครั้งแรก)</label>
+                <input
+                  type="text"
+                  placeholder="เช่น อ.ดร. สมศรี ดูแลแล็บเคมี"
+                  value={provName}
+                  onChange={e => setProvName(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
+                />
+              </div>
+
+              <div>
+                <label className="font-bold block mb-1">รหัสผ่านชั่วคราว *</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={provTempPass}
+                    onChange={e => setProvTempPass(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 font-mono font-bold text-amber-600 dark:text-amber-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setProvTempPass(generateTempPassword(8))}
+                    className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw size={13} /> สุ่ม
+                  </button>
+                </div>
+              </div>
+
+              {labs.length > 0 && (
+                <div>
+                  <label className="font-bold block mb-1">ผูกสิทธิ์ห้องปฏิบัติการ ({provLabIds.length} ห้อง)</label>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl p-2">
+                    {labs.map(l => (
+                      <label key={l.id} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-900 cursor-pointer">
+                        <span>{l.lab_code} - {l.name_th}</span>
+                        <input
+                          type="checkbox"
+                          checked={provLabIds.includes(l.id)}
+                          onChange={() => toggleProvLab(l.id)}
+                          className="accent-purple-600 w-4 h-4"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsProvisionModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-slate-600 dark:text-slate-400"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={isProvisioning}
+                  className="bg-purple-600 hover:bg-purple-500 text-white font-bold px-5 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isProvisioning ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
+                  ยืนยันออกบัญชี
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

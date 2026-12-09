@@ -36,50 +36,60 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
   const { theme, toggleTheme } = useTheme();
 
   const loadUserData = async () => {
-    const allLabs = await hybridDB.getLabs();
-    let currentLabId = hybridDB.getActiveLabId();
-    let visibleLabs = allLabs;
-
     const userSession = localStorage.getItem('chemSafeUser');
-    if (userSession) {
-      try {
-        const parsed = JSON.parse(userSession);
-        setCurrentUser(parsed);
-        const role = parsed.role || 'guest';
-        setUserRole(role);
-        setUserName(parsed.full_name || parsed.email);
-        setUserEmail(parsed.email || '');
-
-        if (role === 'staff') {
-          const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
-          visibleLabs = allLabs.filter(l => assignedIds.includes(l.id));
-          if (visibleLabs.length > 0 && !visibleLabs.some(l => l.id === currentLabId)) {
-            currentLabId = visibleLabs[0].id;
-            hybridDB.setActiveLabId(currentLabId);
-          }
-        }
-
-        // Fetch notifications
-        if (role === 'staff') {
-          const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
-          const reqs = await hybridDB.getRequisitions();
-          const pending = reqs.filter(r => assignedIds.includes(r.lab_id) && r.status === 'pending').length;
-          setPendingNotificationCount(pending);
-        } else if (role === 'superadmin') {
-          const tickets = await hybridDB.getTickets();
-          const open = tickets.filter((t: any) => t.status === 'open').length;
-          setPendingNotificationCount(open);
-        } else if (role === 'student') {
-          const reqs = await hybridDB.getRequisitions();
-          const myApproved = reqs.filter(r => r.requester_email === parsed.email && r.status === 'approved').length;
-          setPendingNotificationCount(myApproved);
-        }
-      } catch (e) {}
+    if (!userSession) {
+      // Guest: never load or expose internal laboratories
+      setCurrentUser(null);
+      setUserRole('guest');
+      setLabs([]);
+      setActiveLab(null);
+      setPendingNotificationCount(0);
+      return;
     }
 
-    setLabs(visibleLabs);
-    const found = visibleLabs.find(l => l.id === currentLabId) || visibleLabs[0] || allLabs[0] || null;
-    setActiveLab(found);
+    try {
+      const parsed = JSON.parse(userSession);
+      setCurrentUser(parsed);
+      const role = (parsed.role || 'guest') as UserRole;
+      setUserRole(role);
+      setUserName(parsed.full_name || parsed.email);
+      setUserEmail(parsed.email || '');
+
+      const allLabs = await hybridDB.getLabs();
+      let currentLabId = hybridDB.getActiveLabId();
+      const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
+
+      const visibleLabs =
+        role === 'superadmin'
+          ? allLabs
+          : allLabs.filter(l => assignedIds.includes(l.id));
+
+      if (role !== 'superadmin' && visibleLabs.length > 0 && !visibleLabs.some(l => l.id === currentLabId)) {
+        currentLabId = visibleLabs[0].id;
+        hybridDB.setActiveLabId(currentLabId);
+      }
+
+      setLabs(visibleLabs);
+      const found = visibleLabs.find(l => l.id === currentLabId) || visibleLabs[0] || null;
+      setActiveLab(found);
+
+      // Fetch notifications
+      if (role === 'staff') {
+        const reqs = await hybridDB.getRequisitions();
+        const pending = reqs.filter(r => assignedIds.includes(r.lab_id) && r.status === 'pending').length;
+        setPendingNotificationCount(pending);
+      } else if (role === 'superadmin') {
+        const tickets = await hybridDB.getTickets();
+        const open = tickets.filter((t: any) => t.status === 'open').length;
+        setPendingNotificationCount(open);
+      } else if (role === 'student') {
+        const reqs = await hybridDB.getRequisitions();
+        const myApproved = reqs.filter(
+          r => assignedIds.includes(r.lab_id) && r.requester_email === parsed.email && r.status === 'approved'
+        ).length;
+        setPendingNotificationCount(myApproved);
+      }
+    } catch (e) {}
   };
 
   useEffect(() => {
@@ -133,14 +143,20 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
             <Menu size={20} />
           </button>
 
-          {/* Context Badge / Breadcrumb */}
+          {/* Context Badge / Breadcrumb (Never leaks internal lab names to Guest) */}
           <div className="hidden sm:flex flex-col">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               <span className="text-emerald-600 dark:text-emerald-400">
-                {userRole === 'superadmin' ? '🏢 ศูนย์ควบคุมระบบส่วนกลาง' : activeLab ? `${activeLab.lab_code} - ${activeLab.name_th}` : 'ChemSafe Central'}
+                {userRole === 'guest'
+                  ? '🌐 ChemSafe Public Safety Portal'
+                  : userRole === 'superadmin'
+                  ? '🏢 ศูนย์ควบคุมระบบส่วนกลาง'
+                  : activeLab
+                  ? `${activeLab.lab_code} - ${activeLab.name_th}`
+                  : 'ยังไม่ผูกสังกัดห้องปฏิบัติการ'}
               </span>
-              {activeLab && userRole !== 'superadmin' && (
+              {activeLab && userRole !== 'superadmin' && userRole !== 'guest' && (
                 <span className="text-slate-400 font-normal hidden md:inline">({activeLab.room_number})</span>
               )}
             </div>
@@ -148,10 +164,10 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
               {userRole === 'superadmin' 
                 ? 'ระบบควบคุมความปลอดภัยและสารเคมีระดับมหาวิทยาลัย' 
                 : userRole === 'staff' 
-                ? 'จัดการคลังสารเคมีและอนุมัติการเบิกจ่าย' 
+                ? 'จัดการคลังสารเคมี สมาชิกแล็บ และอนุมัติการเบิกจ่าย' 
                 : userRole === 'student' 
-                ? 'งานวิจัยและการขอเบิกสารเคมีออนไลน์' 
-                : 'ระบบความปลอดภัยสารเคมีในห้องปฏิบัติการ'}
+                ? 'คลังสารเคมีประจำแล็บและการขอเบิกสารออนไลน์' 
+                : 'ฐานข้อมูลอ้างอิงความปลอดภัยสารเคมีมาตรฐานสากล (GHS & SDS)'}
             </span>
           </div>
         </div>
@@ -159,8 +175,8 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
         {/* Right: Lab Switcher, Theme Toggle, Notification Bell & User Dropdown */}
         <div className="flex items-center gap-2.5">
           
-          {/* Lab Switcher Pill (⇄ สลับห้องแล็บ) like Horpark's ⇄ สลับหอ */}
-          {(userRole === 'staff' || userRole === 'superadmin') && labs.length > 1 && (
+          {/* Lab Switcher Pill (⇄ สลับห้องแล็บ) for any authenticated member assigned to multiple labs */}
+          {userRole !== 'guest' && labs.length > 1 && (
             <div className="relative" ref={labDropdownRef}>
               <button
                 onClick={() => setIsLabDropdownOpen(!isLabDropdownOpen)}
@@ -272,18 +288,16 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
 
                   {/* Actions */}
                   <div className="space-y-1 text-xs">
-                    {userRole !== 'superadmin' && (
-                      <button
-                        onClick={() => {
-                          setIsDropdownOpen(false);
-                          setIsProfileModalOpen(true);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors font-medium text-left cursor-pointer"
-                      >
-                        <Settings size={15} className="text-slate-400" />
-                        <span>ตั้งค่าโปรไฟล์ & รหัสผ่าน</span>
-                      </button>
-                    )}
+                    <button
+                      onClick={() => {
+                        setIsDropdownOpen(false);
+                        setIsProfileModalOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors font-medium text-left cursor-pointer"
+                    >
+                      <Settings size={15} className="text-slate-400" />
+                      <span>ตั้งค่าโปรไฟล์ & รหัสผ่าน</span>
+                    </button>
 
                     <Link
                       href="/help"
@@ -322,15 +336,9 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
             <div className="flex items-center gap-2">
               <Link
                 href="/login"
-                className="text-xs text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 px-3 py-1.5 rounded-xl font-semibold transition-all shadow-xs"
+                className="text-xs text-white bg-[#149b5f] hover:bg-emerald-600 px-3.5 py-1.5 rounded-xl font-bold transition-all shadow-xs shadow-emerald-600/30"
               >
                 เข้าสู่ระบบ
-              </Link>
-              <Link
-                href="/register"
-                className="text-xs text-white bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded-xl font-bold transition-all shadow-xs shadow-emerald-600/30"
-              >
-                สมัครสมาชิก
               </Link>
             </div>
           )}

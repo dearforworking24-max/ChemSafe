@@ -31,23 +31,29 @@ export default function Home() {
       try {
         const parsed = JSON.parse(userSession);
         setIsLoggedIn(true);
-        setUserRole(parsed.role || 'user');
+        const role = parsed.role || 'student';
+        setUserRole(role);
+        fetchStats(role, Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : []);
+        return;
       } catch (e) {
         // ignore
       }
     }
-    fetchStats();
+    setIsLoading(false);
   }, []);
 
-  const fetchStats = async () => {
+  const fetchStats = async (role: string, assignedLabIds: string[]) => {
     setIsLoading(true);
-    const data = await hybridDB.getChemicals();
+    const allItems = await hybridDB.getChemicals();
+    const scoped = role === 'superadmin'
+      ? allItems
+      : allItems.filter(c => c.lab_id && assignedLabIds.includes(c.lab_id));
     setStats({
-      total: data.length,
-      highRisk: data.filter(c => c.risk_level === 'ความเสี่ยงสูง').length,
-      mediumRisk: data.filter(c => c.risk_level === 'ความเสี่ยงปานกลาง').length,
-      lowRisk: data.filter(c => c.risk_level === 'ความเสี่ยงต่ำ').length,
-      lowStock: data.filter(c => (c.quantity || 0) <= 500).length
+      total: scoped.length,
+      highRisk: scoped.filter(c => c.risk_level === 'ความเสี่ยงสูง').length,
+      mediumRisk: scoped.filter(c => c.risk_level === 'ความเสี่ยงปานกลาง').length,
+      lowRisk: scoped.filter(c => c.risk_level === 'ความเสี่ยงต่ำ').length,
+      lowStock: scoped.filter(c => (c.quantity || 0) <= 500).length
     });
     setIsLoading(false);
   };
@@ -222,7 +228,7 @@ export default function Home() {
                   </div>
                   <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
                     <CheckCircle size={14} className="text-emerald-500 shrink-0" />
-                    <span>ผู้ใช้แล็บส่งคำขอเบิกสารได้ และผู้ดูแลแล็บอนุมัติตัดสต๊อกตามห้องที่ดูแล</span>
+                    <span>คลังสารเคมีและการเบิกจ่ายจำกัดเฉพาะผู้ได้รับอนุมัติบัญชีจากเจ้าของแล็บ</span>
                   </div>
                 </div>
 
@@ -230,15 +236,15 @@ export default function Home() {
                 <div className="pt-1 flex items-center gap-2.5">
                   <Link 
                     href="/login" 
-                    className="flex-1 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-center py-2.5 rounded-xl font-bold text-xs transition-colors shadow-sm"
-                  >
-                    เข้าสู่ระบบ
-                  </Link>
-                  <Link 
-                    href="/register" 
                     className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-center py-2.5 rounded-xl font-bold text-xs transition-colors shadow-sm"
                   >
-                    สมัครสมาชิกผู้ใช้งานแล็บ
+                    เข้าสู่ระบบสมาชิกแล็บ
+                  </Link>
+                  <Link 
+                    href="/search" 
+                    className="flex-1 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-center py-2.5 rounded-xl font-bold text-xs transition-colors shadow-sm"
+                  >
+                    ดูฐานข้อมูล SDS กลาง
                   </Link>
                 </div>
               </div>

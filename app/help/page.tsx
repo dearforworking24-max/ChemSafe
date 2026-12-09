@@ -86,8 +86,8 @@ export default function HelpPage() {
       a: 'บุคคลทั่วไปสามารถค้นหาข้อมูลความปลอดภัย (SDS), ตรวจสอบความเข้ากันได้ของสารเคมี (Reactivity Checker) และดูคำแนะนำความปลอดภัยได้ฟรี โดยส่วนการจัดการสต็อกและคำขอเบิกสารจะสงวนสิทธิ์เฉพาะสมาชิกที่ลงทะเบียน'
     },
     {
-      q: 'ต้องการใช้งานระบบขอเบิกสารเคมีและจัดการคลัง ต้องทำอย่างไร?',
-      a: 'นักศึกษา นักวิจัย และอาจารย์สามารถลงทะเบียนสมัครสมาชิก (Register) เพื่อระบุสังกัดห้องปฏิบัติการ และเข้าใช้งานระบบเบิกสารเคมีออนไลน์ สแกน QR Code และจัดการคลังสารได้ทันที'
+      q: 'ต้องการบัญชีเข้าใช้งานระบบเบิกสารเคมีประจำห้องปฏิบัติการ ต้องทำอย่างไร?',
+      a: 'ระบบปิดการสมัครสมาชิกสาธารณะเพื่อความปลอดภัยของคลังสารเคมี นักศึกษาและผู้วิจัยสามารถติดต่ออาจารย์หรือเจ้าของห้องแล็บที่สังกัดเพื่อออกบัญชีและรหัสผ่านชั่วคราวสำหรับเข้าใช้งานครั้งแรก'
     }
   ];
 
@@ -279,28 +279,22 @@ export default function HelpPage() {
             </div>
           </div>
 
-          {/* Member Registration Call To Action Banner */}
+          {/* Member Login Call To Action Banner */}
           <div className="bg-gradient-to-r from-emerald-600 to-teal-700 rounded-3xl p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg shadow-emerald-900/20">
             <div>
               <h4 className="text-base sm:text-lg font-black">
-                ต้องการเข้าถึงระบบเบิกสารเคมีและจัดการคลังแล็บ?
+                เป็นสมาชิกห้องปฏิบัติการที่ได้รับบัญชีจากผู้ดูแลแล็บแล้ว?
               </h4>
               <p className="text-xs sm:text-sm text-emerald-100 mt-0.5">
-                สมัครสมาชิกหรือเข้าสู่ระบบเพื่อระบุสังกัดห้องปฏิบัติการ และเริ่มใช้งานเครื่องมือเต็มรูปแบบ
+                เข้าสู่ระบบด้วยอีเมลและรหัสผ่านที่ได้รับจากผู้ดูแลห้องปฏิบัติการ เพื่อดูสต๊อกและส่งคำขอเบิกสารเคมีในแล็บของคุณ
               </p>
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
               <Link
                 href="/login"
-                className="bg-white hover:bg-slate-100 text-emerald-900 font-bold px-4 py-2.5 rounded-xl text-xs transition-all shadow-xs flex items-center gap-1.5"
+                className="bg-white hover:bg-slate-100 text-emerald-900 font-bold px-5 py-2.5 rounded-xl text-xs transition-all shadow-xs flex items-center gap-1.5"
               >
-                <LogIn size={15} /> เข้าสู่ระบบ
-              </Link>
-              <Link
-                href="/register"
-                className="bg-emerald-900 hover:bg-emerald-800 text-white font-bold px-4 py-2.5 rounded-xl text-xs transition-all border border-emerald-500/40 flex items-center gap-1.5"
-              >
-                <UserPlus size={15} /> สมัครสมาชิก
+                <LogIn size={15} /> เข้าสู่ระบบสมาชิกแล็บ
               </Link>
             </div>
           </div>
