@@ -16,6 +16,7 @@ import {
 } from '@/lib/multi-lab-engine';
 import { getPublicReferenceChemicals } from '@/lib/supabase';
 import LabTemplateWizardModal from '@/components/LabTemplateWizardModal';
+import CredentialHandoverCard, { HandoverCredentials } from '@/components/CredentialHandoverCard';
 import {
   ShieldCheck,
   Users,
@@ -94,12 +95,7 @@ export default function SuperadminPage() {
   const [provTempPass, setProvTempPass] = useState('');
   const [provError, setProvError] = useState<string | null>(null);
   const [isProvisioning, setIsProvisioning] = useState(false);
-  const [adminIssuedCreds, setAdminIssuedCreds] = useState<{
-    email: string;
-    role: string;
-    tempPassword?: string;
-    note: string;
-  } | null>(null);
+  const [adminIssuedCreds, setAdminIssuedCreds] = useState<HandoverCredentials | null>(null);
 
   // Ticket Response Modal
   const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
@@ -391,9 +387,19 @@ export default function SuperadminPage() {
         setProvError(res.message || 'ไม่สามารถสร้างบัญชีได้');
       } else {
         setIsProvisionModalOpen(false);
+        const assignedNames = labs
+          .filter(l => targetLabIds.includes(l.id))
+          .map(l => `${l.lab_code} - ${l.name_th}`)
+          .join(', ');
         setAdminIssuedCreds({
           email: provEmail.trim().toLowerCase(),
-          role: 'เจ้าของห้อง / ผู้ดูแลแล็บ (Staff)',
+          roleLabel: 'เจ้าของห้อง / ผู้ดูแลห้องปฏิบัติการ (Staff)',
+          organization: provOrg.trim() || undefined,
+          labSummary:
+            assignedNames ||
+            (provLabSetupMode === 'self_service'
+              ? 'เลือกเทมเพลตสร้างห้องปฏิบัติการได้เองหลังเข้าสู่ระบบ'
+              : undefined),
           tempPassword: res.alreadyExisted ? undefined : provTempPass.trim(),
           note: res.alreadyExisted
             ? res.message || 'อัปเดตสิทธิ์ให้บัญชีเจ้าของแล็บเดิมแล้ว'
@@ -419,9 +425,15 @@ export default function SuperadminPage() {
     )
       return;
     await hybridDB.resetUserTempPassword(user.id, fresh);
+    const assignedNames = labs
+      .filter(l => user.assigned_lab_ids?.includes(l.id))
+      .map(l => `${l.lab_code} - ${l.name_th}`)
+      .join(', ');
     setAdminIssuedCreds({
       email: user.email,
-      role: 'เจ้าของห้อง / ผู้ดูแลแล็บ (Staff)',
+      roleLabel: 'เจ้าของห้อง / ผู้ดูแลห้องปฏิบัติการ (Staff)',
+      organization: user.organization || undefined,
+      labSummary: assignedNames || undefined,
       tempPassword: fresh,
       note: `รีเซ็ตรหัสผ่านชั่วคราวให้ ${user.full_name} เรียบร้อยแล้ว`,
     });
@@ -668,6 +680,13 @@ export default function SuperadminPage() {
             </button>
           ))}
         </div>
+
+        {/* Auto-Copied Credential Handover Banner (Visible across all tabs whenever Admin issues/resets a Lab Owner account) */}
+        <CredentialHandoverCard
+          creds={adminIssuedCreds}
+          accent="purple"
+          onClose={() => setAdminIssuedCreds(null)}
+        />
 
         {/* ============================================================= */}
         {/* TAB 1: BACK-OFFICE OVERVIEW                                   */}
@@ -1017,49 +1036,6 @@ export default function SuperadminPage() {
                 <UserPlus size={15} /> + ออกบัญชีเจ้าของห้องแล็บ
               </button>
             </div>
-
-            {adminIssuedCreds && (
-              <div className="bg-purple-50 dark:bg-purple-950/35 border border-purple-300 dark:border-purple-700/70 rounded-2xl p-5 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <strong className="text-purple-900 dark:text-purple-200 text-sm">
-                    🔑 ข้อมูลบัญชีสำหรับส่งมอบให้ {adminIssuedCreds.role}
-                  </strong>
-                  <button onClick={() => setAdminIssuedCreds(null)} className="text-slate-400 hover:text-slate-600">
-                    <X size={16} />
-                  </button>
-                </div>
-                <div className="bg-white dark:bg-[#0b0e16] border border-purple-200 dark:border-purple-800/60 rounded-xl p-3 font-mono space-y-1">
-                  <p>
-                    อีเมลเข้าสู่ระบบ:{' '}
-                    <strong className="text-purple-700 dark:text-purple-300">{adminIssuedCreds.email}</strong>
-                  </p>
-                  {adminIssuedCreds.tempPassword && (
-                    <p>
-                      รหัสผ่านชั่วคราว:{' '}
-                      <strong className="text-amber-600 dark:text-amber-400 text-sm">
-                        {adminIssuedCreds.tempPassword}
-                      </strong>
-                    </p>
-                  )}
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-purple-800 dark:text-purple-300">{adminIssuedCreds.note}</span>
-                  {adminIssuedCreds.tempPassword && (
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(
-                          `บัญชีเจ้าของห้องปฏิบัติการ ChemSafe\nอีเมล: ${adminIssuedCreds.email}\nรหัสผ่านชั่วคราว: ${adminIssuedCreds.tempPassword}`
-                        );
-                        alert('คัดลอกข้อมูลบัญชีแล้ว');
-                      }}
-                      className="bg-purple-600 hover:bg-purple-500 text-white font-bold px-3.5 py-1.5 rounded-xl text-xs cursor-pointer shrink-0"
-                    >
-                      คัดลอกรหัสส่งให้เจ้าของแล็บ
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
 
             <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800/90 rounded-3xl overflow-hidden shadow-xs">
               <div className="overflow-x-auto">

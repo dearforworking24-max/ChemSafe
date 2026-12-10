@@ -17,9 +17,12 @@ import {
   UserStatus,
   SystemActivityLog,
   SystemActivityCategory,
+  LabIncidentReport,
+  IncidentStatus,
   buildStarterChemicalsForLab,
 } from './multi-lab-engine';
-import { ChemicalItem } from './chemical-engine';
+import { ChemicalItem, getEffectiveMinQuantity } from './chemical-engine';
+import { dispatchLineOaAlert } from './line-oa-client';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -117,6 +120,7 @@ const USAGE_LOGS_KEY = 'chemsafe_enterprise_usage_logs';
 const ACTIVE_LAB_KEY = 'chemsafe_active_lab_id';
 const TICKETS_KEY = 'chemsafe_enterprise_tickets';
 const SYSTEM_LOGS_KEY = 'chemsafe_enterprise_system_logs';
+const INCIDENTS_KEY = 'chemsafe_enterprise_incidents';
 const SEED_VERSION_KEY = 'chemsafe_seed_version';
 const CURRENT_SEED_VERSION = '2026-v6-backoffice-pbkdf2';
 
@@ -634,6 +638,12 @@ export const hybridDB = {
           organization: user.organization || '',
           department: user.department || '',
           phone: user.phone || '',
+          avatar_url: user.avatar_url || '',
+          position_title: user.position_title || '',
+          emergency_contact: user.emergency_contact || '',
+          medical_allergy_note: user.medical_allergy_note || '',
+          line_user_id: user.line_user_id || '',
+          line_notify_enabled: user.line_notify_enabled !== false,
           assigned_lab_ids: user.assigned_lab_ids || [],
           must_change_password: Boolean(user.must_change_password),
         })
@@ -864,6 +874,12 @@ export const hybridDB = {
         | 'organization'
         | 'department'
         | 'phone'
+        | 'avatar_url'
+        | 'position_title'
+        | 'emergency_contact'
+        | 'medical_allergy_note'
+        | 'line_user_id'
+        | 'line_notify_enabled'
         | 'password_hash'
         | 'salt'
         | 'must_change_password'
@@ -874,8 +890,21 @@ export const hybridDB = {
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('users').update(updates).eq('id', userId);
       if (error) {
-        if (error.message.includes('organization') || error.message.includes('reset_requested_at')) {
-          const { organization: _org, reset_requested_at: _rr, ...fallbackUpdates } = updates as any;
+        const optionalCols = [
+          'organization',
+          'reset_requested_at',
+          'avatar_url',
+          'position_title',
+          'emergency_contact',
+          'medical_allergy_note',
+          'line_user_id',
+          'line_notify_enabled',
+        ];
+        if (optionalCols.some(col => error.message.includes(col))) {
+          const fallbackUpdates: Record<string, any> = { ...updates };
+          for (const col of optionalCols) {
+            delete fallbackUpdates[col];
+          }
           if (Object.keys(fallbackUpdates).length > 0) {
             const retry = await supabase.from('users').update(fallbackUpdates).eq('id', userId);
             if (retry.error) throw new Error(retry.error.message);
@@ -1052,6 +1081,60 @@ export const hybridDB = {
     return reqs;
   },
 
+  // Helper: Send LINE OA Flex Message alert to active Lab Owners (Staff) of a specific lab
+  async notifyLabStaffViaLine(
+    labId: string | undefined,
+    buildPayload: (labLabel: string) => {
+      badge: string;
+      badgeColor: 'emerald' | 'amber' | 'red' | 'blue' | 'purple';
+      title: string;
+      details: string[];
+    }
+  ): Promise<void> {
+    if (!labId) return;
+    try {
+      const [users, labs] = await Promise.all([this.getUsers(), this.getLabs()]);
+      const lab = labs.find(l => l.id === labId);
+      const labLabel = lab ? `${lab.lab_code} (${lab.name_th})` : labId;
+      const eligibleStaff = users.filter(
+        u =>
+          u.role === 'staff' &&
+          u.status !== 'suspended' &&
+          Array.isArray(u.assigned_lab_ids) &&
+          u.assigned_lab_ids.includes(labId) &&
+          u.line_notify_enabled !== false
+      );
+      const base = buildPayload(labLabel);
+
+      if (eligibleStaff.length === 0) {
+        if (isMockDatabaseMode()) {
+          void dispatchLineOaAlert({
+            recipientName: `ผู้ดูแลแล็บ ${labLabel}`,
+            ...base,
+          });
+        }
+        return;
+      }
+
+      const linkedStaff = eligibleStaff.filter(s => Boolean(s.line_user_id?.trim()));
+      if (linkedStaff.length > 0) {
+        for (const staff of linkedStaff) {
+          void dispatchLineOaAlert({
+            toLineUserId: staff.line_user_id,
+            recipientName: staff.full_name,
+            ...base,
+          });
+        }
+      } else if (isMockDatabaseMode()) {
+        // In Demo mode without a real LINE User ID yet, show 1 clean preview card for the lab owner
+        void dispatchLineOaAlert({
+          recipientName: eligibleStaff[0].full_name,
+          ...base,
+        });
+      }
+    } catch (e) {}
+  },
+
   async createRequisition(
     data: Omit<RequisitionItem, 'id' | 'requisition_no' | 'status' | 'created_at'>
   ): Promise<RequisitionItem> {
@@ -1068,13 +1151,25 @@ export const hybridDB = {
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('requisitions').insert([newReq]);
       if (error) throw new Error(error.message);
-      return newReq;
+    } else {
+      const updated = [newReq, ...reqs];
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(REQUISITIONS_KEY, JSON.stringify(updated));
+      }
     }
 
-    const updated = [newReq, ...reqs];
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(REQUISITIONS_KEY, JSON.stringify(updated));
-    }
+    void this.notifyLabStaffViaLine(newReq.lab_id, labLabel => ({
+      badge: 'คำขอเบิกสารเคมีใหม่',
+      badgeColor: 'blue',
+      title: `${newReq.chemical_name} (${newReq.amount_requested} ${newReq.unit})`,
+      details: [
+        `เลขที่ใบเบิก: ${newReq.requisition_no}`,
+        `ห้องปฏิบัติการ: ${labLabel}`,
+        `ผู้ขอเบิก: ${newReq.requester_name}`,
+        `วัตถุประสงค์: ${newReq.purpose}`,
+      ],
+    }));
+
     return newReq;
   },
 
@@ -1114,6 +1209,55 @@ export const hybridDB = {
         targetReq.lab_id
       );
     }
+
+    if (status === 'approved' || status === 'dispensed' || status === 'rejected') {
+      void (async () => {
+        try {
+          const users = await this.getUsers();
+          const requester = users.find(
+            u =>
+              (targetReq.requester_id && u.id === targetReq.requester_id) ||
+              u.email.toLowerCase() === String(targetReq.requester_email || '').toLowerCase()
+          );
+          if (requester && requester.line_notify_enabled === false) return;
+
+          const statusMeta =
+            status === 'approved'
+              ? {
+                  badge: 'อนุมัติคำขอเบิกสารแล้ว',
+                  badgeColor: 'emerald' as const,
+                  title: `${targetReq.chemical_name} (${targetReq.amount_requested} ${targetReq.unit})`,
+                }
+              : status === 'dispensed'
+              ? {
+                  badge: 'จ่ายสารและตัดสต็อกแล้ว',
+                  badgeColor: 'emerald' as const,
+                  title: `รับสาร ${targetReq.chemical_name} เรียบร้อย`,
+                }
+              : {
+                  badge: 'ไม่อนุมัติคำขอเบิกสาร',
+                  badgeColor: 'red' as const,
+                  title: `ปฏิเสธใบเบิก ${targetReq.requisition_no}`,
+                };
+
+          const details = [
+            `เลขที่ใบเบิก: ${targetReq.requisition_no}`,
+            `สารเคมี: ${targetReq.chemical_name} (${targetReq.amount_requested} ${targetReq.unit})`,
+            `ผู้ดำเนินการ: ${approverName || 'ผู้ดูแลห้องปฏิบัติการ'}`,
+          ];
+          if (status === 'rejected' && rejectionReason) {
+            details.push(`เหตุผล: ${rejectionReason}`);
+          }
+
+          await dispatchLineOaAlert({
+            toLineUserId: requester?.line_user_id,
+            recipientName: requester?.full_name || targetReq.requester_name,
+            ...statusMeta,
+            details,
+          });
+        } catch (e) {}
+      })();
+    }
   },
 
   // ==========================================
@@ -1149,13 +1293,24 @@ export const hybridDB = {
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('usage_logs').insert([newLog]);
       if (error) console.error('Supabase log insert error:', error.message);
-      return { success: true, remaining: newQty };
-    }
-
-    if (typeof window !== 'undefined') {
+    } else if (typeof window !== 'undefined') {
       const savedLogs = localStorage.getItem(USAGE_LOGS_KEY);
       const logs = savedLogs ? JSON.parse(savedLogs) : [];
       localStorage.setItem(USAGE_LOGS_KEY, JSON.stringify([newLog, ...logs]));
+    }
+
+    const minQty = getEffectiveMinQuantity(chem);
+    if (newQty <= minQty) {
+      void this.notifyLabStaffViaLine(labId || chem.lab_id, labLabel => ({
+        badge: newQty === 0 ? 'สารเคมีหมดสต็อก (Out of Stock)' : 'เตือนสต็อกสารเคมีต่ำ (Low Stock)',
+        badgeColor: newQty === 0 ? 'red' : 'amber',
+        title: `${chem.name_th} (${chem.formula})`,
+        details: [
+          `ห้องปฏิบัติการ: ${labLabel}`,
+          `คงเหลือปัจจุบัน: ${newQty.toLocaleString()} ${chem.unit} (เกณฑ์ขั้นต่ำ ${minQty.toLocaleString()} ${chem.unit})`,
+          `ตำแหน่งตู้เก็บ: ${chem.storage_location}`,
+        ],
+      }));
     }
 
     return { success: true, remaining: newQty };
@@ -1203,6 +1358,48 @@ export const hybridDB = {
     return { success: true, newQuantity: newQty };
   },
 
+  async disposeChemical(
+    chemId: string,
+    reason: string,
+    note: string,
+    userEmail: string,
+    labId?: string
+  ): Promise<{ success: boolean; disposedAmount: number }> {
+    const items = await this.getChemicals();
+    const chem = items.find(c => c.id === chemId);
+    if (!chem) throw new Error('ไม่พบข้อมูลสารเคมีที่ต้องการตัดจำหน่าย');
+
+    const disposedAmount = chem.quantity || 0;
+    await this.updateChemical(chemId, { quantity: 0 });
+
+    const newLog = {
+      id: `log-${Date.now()}`,
+      lab_id: labId || chem.lab_id || null,
+      chemical_id: chemId,
+      chemical_name: chem.name_th,
+      chemical_formula: chem.formula,
+      amount: `-${disposedAmount} (ตัดจำหน่าย)`,
+      unit: chem.unit,
+      action_by: userEmail || 'ผู้ดูแลห้องปฏิบัติการ',
+      purpose: `[ตัดจำหน่ายของเสียเคมี: ${reason}] ${note?.trim() || 'ส่งกำจัดของเสียอันตรายตามข้อกำหนด GHS'}`,
+      created_at: new Date().toISOString(),
+    };
+
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('usage_logs').insert([newLog]);
+      if (error) console.error('Supabase dispose log error:', error.message);
+      return { success: true, disposedAmount };
+    }
+
+    if (typeof window !== 'undefined') {
+      const savedLogs = localStorage.getItem(USAGE_LOGS_KEY);
+      const logs = savedLogs ? JSON.parse(savedLogs) : [];
+      localStorage.setItem(USAGE_LOGS_KEY, JSON.stringify([newLog, ...logs]));
+    }
+
+    return { success: true, disposedAmount };
+  },
+
   async getUsageLogs(labId?: string): Promise<any[]> {
     if (getDatabaseMode() === 'cloud') {
       let q = supabase.from('usage_logs').select('*').order('created_at', { ascending: false });
@@ -1230,6 +1427,120 @@ export const hybridDB = {
       return logs.filter(l => l.lab_id === labId);
     }
     return logs;
+  },
+
+  // ==========================================
+  // 5B. LAB INCIDENT & SPILL REPORTS (รายงานอุบัติเหตุ / สารเคมีรั่วไหลในห้องแล็บ)
+  // Scoped strictly to each lab's assigned members & owners (never exposed to Guest or Superadmin)
+  // ==========================================
+  async getIncidentReports(labId?: string): Promise<LabIncidentReport[]> {
+    if (getDatabaseMode() === 'cloud') {
+      let q = supabase.from('incident_reports').select('*').order('created_at', { ascending: false });
+      if (labId && labId !== 'all') {
+        q = q.eq('lab_id', labId);
+      }
+      const { data, error } = await q;
+      if (error) {
+        console.error('Supabase getIncidentReports error:', error.message);
+        return [];
+      }
+      return data || [];
+    }
+
+    let reports: LabIncidentReport[] = [];
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem(INCIDENTS_KEY);
+      if (saved) {
+        try {
+          reports = JSON.parse(saved);
+        } catch (e) {}
+      }
+    }
+    if (labId && labId !== 'all') {
+      return reports.filter(r => r.lab_id === labId);
+    }
+    return reports;
+  },
+
+  async createIncidentReport(
+    data: Omit<LabIncidentReport, 'id' | 'incident_no' | 'status' | 'created_at'>
+  ): Promise<LabIncidentReport> {
+    const existing = await this.getIncidentReports();
+    const newReport: LabIncidentReport = {
+      ...data,
+      id: `inc-${Date.now()}`,
+      incident_no: `INC-${new Date().getFullYear()}-${String(existing.length + 1).padStart(3, '0')}`,
+      status: 'open',
+      created_at: new Date().toISOString(),
+    };
+
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase.from('incident_reports').insert([newReport]);
+      if (error) throw new Error(error.message);
+    } else if (typeof window !== 'undefined') {
+      localStorage.setItem(INCIDENTS_KEY, JSON.stringify([newReport, ...existing]));
+    }
+
+    const severityLabel =
+      newReport.severity === 'critical'
+        ? 'วิกฤต (Critical)'
+        : newReport.severity === 'high'
+        ? 'รุนแรง (High)'
+        : newReport.severity === 'medium'
+        ? 'ปานกลาง (Medium)'
+        : 'เล็กน้อย (Low)';
+
+    void this.notifyLabStaffViaLine(newReport.lab_id, labLabel => ({
+      badge: `🚨 แจ้งเหตุฉุกเฉินในแล็บ • ${severityLabel}`,
+      badgeColor: newReport.severity === 'low' ? 'amber' : 'red',
+      title: `${newReport.chemical_name ? `[${newReport.chemical_name}] ` : ''}${newReport.description.slice(0, 80)}`,
+      details: [
+        `รหัสเหตุการณ์: ${newReport.incident_no}`,
+        `ห้องปฏิบัติการ: ${labLabel}`,
+        `จุดเกิดเหตุ: ${newReport.location_detail}`,
+        `ผู้แจ้งเหตุ: ${newReport.reporter_name} (${newReport.reporter_email})`,
+      ],
+    }));
+
+    return newReport;
+  },
+
+  async resolveIncidentReport(
+    incidentId: string,
+    resolutionNote: string,
+    resolverName: string,
+    status: IncidentStatus = 'resolved'
+  ): Promise<void> {
+    const resolvedAt = new Date().toISOString();
+    if (getDatabaseMode() === 'cloud') {
+      const { error } = await supabase
+        .from('incident_reports')
+        .update({
+          status,
+          resolution_note: resolutionNote,
+          resolved_by: resolverName,
+          resolved_at: resolvedAt,
+        })
+        .eq('id', incidentId);
+      if (error) throw new Error(error.message);
+      return;
+    }
+
+    const existing = await this.getIncidentReports();
+    const updated = existing.map(r =>
+      r.id === incidentId
+        ? {
+            ...r,
+            status,
+            resolution_note: resolutionNote,
+            resolved_by: resolverName,
+            resolved_at: resolvedAt,
+          }
+        : r
+    );
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(INCIDENTS_KEY, JSON.stringify(updated));
+    }
   },
 
   // ==========================================
@@ -1441,6 +1752,7 @@ export const hybridDB = {
     localStorage.setItem(TICKETS_KEY, JSON.stringify(SEED_TICKETS));
     localStorage.removeItem(USAGE_LOGS_KEY);
     localStorage.removeItem(SYSTEM_LOGS_KEY);
+    localStorage.removeItem(INCIDENTS_KEY);
     localStorage.setItem(ACTIVE_LAB_KEY, SEED_LABS[0].id);
     localStorage.setItem(SEED_VERSION_KEY, CURRENT_SEED_VERSION);
   },

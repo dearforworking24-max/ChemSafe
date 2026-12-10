@@ -17,6 +17,12 @@ export interface UserAccount {
   organization?: string;
   department: string;
   phone?: string;
+  avatar_url?: string;
+  position_title?: string;
+  emergency_contact?: string;
+  medical_allergy_note?: string;
+  line_user_id?: string;
+  line_notify_enabled?: boolean;
   assigned_lab_ids?: string[];
   must_change_password?: boolean;
   reset_requested_at?: string | null;
@@ -97,6 +103,37 @@ export interface SystemActivityLog {
   organization?: string;
   target_label: string;
   created_at: string;
+}
+
+export type IncidentType =
+  | 'spill'
+  | 'exposure'
+  | 'fire_fume'
+  | 'broken_container'
+  | 'equipment_fault'
+  | 'other';
+
+export type IncidentSeverity = 'low' | 'medium' | 'high' | 'critical';
+export type IncidentStatus = 'open' | 'investigating' | 'resolved';
+
+export interface LabIncidentReport {
+  id: string;
+  incident_no: string;
+  lab_id: string;
+  lab_name?: string;
+  reporter_id?: string;
+  reporter_name: string;
+  reporter_email: string;
+  incident_type: IncidentType;
+  severity: IncidentSeverity;
+  chemical_name?: string;
+  location_detail: string;
+  description: string;
+  status: IncidentStatus;
+  resolution_note?: string;
+  resolved_by?: string;
+  created_at: string;
+  resolved_at?: string;
 }
 
 export interface SupportTicket {

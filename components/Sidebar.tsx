@@ -15,6 +15,7 @@ import { hybridDB, isMockDatabaseMode } from '@/lib/supabase';
 import { Laboratory, UserRole } from '@/lib/multi-lab-engine';
 import { useTheme } from '@/components/ThemeProvider';
 import ProfileModal from '@/components/ProfileModal';
+import UserAvatar from '@/components/UserAvatar';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -32,10 +33,12 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
   const [userRole, setUserRole] = useState<UserRole>('guest');
   const [userName, setUserName] = useState<string>('');
   const [userEmail, setUserEmail] = useState<string>('');
+  const [userAvatar, setUserAvatar] = useState<string>('');
 
   const [labs, setLabs] = useState<Laboratory[]>([]);
   const [activeLabId, setActiveLabId] = useState<string>('lab-org-01');
   const [pendingReqCount, setPendingReqCount] = useState<number>(0);
+  const [openIncidentCount, setOpenIncidentCount] = useState<number>(0);
   const [openTicketCount, setOpenTicketCount] = useState<number>(0);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isMockMode, setIsMockMode] = useState(false);
@@ -58,22 +61,28 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
         setUserRole(role);
         setUserName(parsed.full_name || parsed.email);
         setUserEmail(parsed.email || '');
+        setUserAvatar(parsed.avatar_url || '');
 
         const labsData = await hybridDB.getLabs();
         setLabs(labsData);
         const currentLab = hybridDB.getActiveLabId();
         setActiveLabId(currentLab);
 
-        // Check pending requisitions for Staff (across their assigned labs)
+        // Check pending requisitions & open lab incidents for Staff (across their assigned labs)
         if (role === 'staff') {
           const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
           if (assignedIds.length > 0 && !assignedIds.includes(currentLab)) {
             hybridDB.setActiveLabId(assignedIds[0]);
             setActiveLabId(assignedIds[0]);
           }
-          const reqs = await hybridDB.getRequisitions();
+          const [reqs, incidents] = await Promise.all([
+            hybridDB.getRequisitions(),
+            hybridDB.getIncidentReports(),
+          ]);
           const pending = reqs.filter(r => assignedIds.includes(r.lab_id) && r.status === 'pending').length;
           setPendingReqCount(pending);
+          const openInc = incidents.filter(i => assignedIds.includes(i.lab_id) && i.status !== 'resolved').length;
+          setOpenIncidentCount(openInc);
         }
 
         // Check open support tickets for Superadmin
@@ -85,6 +94,10 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
       } catch (e) {}
     }
     loadData();
+    window.addEventListener('chemsafe:profile-updated', loadData);
+    return () => {
+      window.removeEventListener('chemsafe:profile-updated', loadData);
+    };
   }, [pathname, currentTab]);
 
   const handleLabChange = (newLabId: string) => {
@@ -319,6 +332,17 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
                     <span>สมาชิกในห้องแล็บ & ออกรหัส</span>
                   </span>
                 </Link>
+                <Link href="/admin?tab=incidents" onClick={onClose} className={navItemClass('/admin?tab=incidents')}>
+                  <span className="flex items-center gap-2.5">
+                    <AlertOctagon size={16} className="text-red-500" />
+                    <span>รายงานอุบัติเหตุในแล็บ</span>
+                  </span>
+                  {openIncidentCount > 0 && (
+                    <span className="w-5 h-5 rounded-full bg-red-600 text-white text-[10px] font-black flex items-center justify-center shadow-xs animate-pulse">
+                      {openIncidentCount}
+                    </span>
+                  )}
+                </Link>
               </div>
             </>
           )}
@@ -479,9 +503,15 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
             <div className="bg-white dark:bg-[#10121a] border border-slate-200 dark:border-slate-800 p-2.5 rounded-2xl shadow-xs">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#149b5f] to-teal-500 flex items-center justify-center text-white font-bold text-xs shrink-0 shadow-xs">
-                    {userName.charAt(0) || 'U'}
-                  </div>
+                  <UserAvatar
+                    avatarUrl={userAvatar}
+                    fullName={userName}
+                    email={userEmail}
+                    role={userRole}
+                    sizeClass="w-8 h-8"
+                    textClass="text-xs"
+                    roundedClass="rounded-xl"
+                  />
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{userName}</p>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{userEmail}</p>
@@ -510,6 +540,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
         onClose={() => setIsProfileModalOpen(false)}
         onProfileUpdated={(updated) => {
           setUserName(updated.full_name || updated.email);
+          setUserAvatar(updated.avatar_url || '');
         }}
       />
     </>

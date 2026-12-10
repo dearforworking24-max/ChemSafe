@@ -7,15 +7,14 @@ import {
   Users,
   UserPlus,
   KeyRound,
-  Copy,
-  Check,
   RefreshCw,
   Trash2,
   Loader2,
-  ShieldCheck,
   AlertCircle,
   X,
 } from 'lucide-react';
+import CredentialHandoverCard, { HandoverCredentials } from '@/components/CredentialHandoverCard';
+import UserAvatar from '@/components/UserAvatar';
 
 interface LabMembersManagerProps {
   labId: string;
@@ -36,13 +35,8 @@ export default function LabMembersManager({ labId, labName, labCode }: LabMember
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Newly issued credentials banner
-  const [issuedCreds, setIssuedCreds] = useState<{
-    email: string;
-    tempPassword?: string;
-    note: string;
-  } | null>(null);
-  const [copied, setCopied] = useState(false);
+  // Newly issued credentials banner (Auto-copied to clipboard)
+  const [issuedCreds, setIssuedCreds] = useState<HandoverCredentials | null>(null);
 
   const loadMembers = async () => {
     setIsLoading(true);
@@ -96,11 +90,15 @@ export default function LabMembersManager({ labId, labName, labCode }: LabMember
         if (res.alreadyExisted) {
           setIssuedCreds({
             email: email.trim().toLowerCase(),
+            roleLabel: 'ผู้ใช้งานห้องปฏิบัติการ (Lab User)',
+            labSummary: `${labCode} - ${labName}`,
             note: res.message || 'เพิ่มสิทธิ์เข้าห้องปฏิบัติการนี้ให้บัญชีเดิมเรียบร้อยแล้ว',
           });
         } else {
           setIssuedCreds({
             email: email.trim().toLowerCase(),
+            roleLabel: 'ผู้ใช้งานห้องปฏิบัติการ (Lab User)',
+            labSummary: `${labCode} - ${labName}`,
             tempPassword: tempPassword.trim(),
             note: 'ผู้ใช้งานต้องเปลี่ยนรหัสผ่านใหม่และกรอกข้อมูลส่วนตัวทันทีเมื่อเข้าสู่ระบบครั้งแรก',
           });
@@ -115,13 +113,15 @@ export default function LabMembersManager({ labId, labName, labCode }: LabMember
   };
 
   const handleResetTempPassword = async (member: UserAccount) => {
-    const freshPass = generateTempPassword(8);
+    const freshPass = generateTempPassword(10);
     if (!confirm(`ต้องการรีเซ็ตรหัสผ่านชั่วคราวใหม่ให้ "${member.full_name}" (${member.email}) หรือไม่?`)) {
       return;
     }
     await hybridDB.resetUserTempPassword(member.id, freshPass);
     setIssuedCreds({
       email: member.email,
+      roleLabel: 'ผู้ใช้งานห้องปฏิบัติการ (Lab User)',
+      labSummary: `${labCode} - ${labName}`,
       tempPassword: freshPass,
       note: `รีเซ็ตรหัสผ่านชั่วคราวให้ ${member.full_name} เรียบร้อยแล้ว (ระบบจะบังคับตั้งรหัสใหม่เมื่อล็อกอิน)`,
     });
@@ -136,54 +136,14 @@ export default function LabMembersManager({ labId, labName, labCode }: LabMember
     await loadMembers();
   };
 
-  const handleCopyCreds = () => {
-    if (!issuedCreds) return;
-    const text = issuedCreds.tempPassword
-      ? `บัญชีเข้าใช้งานระบบ ChemSafe\nห้องปฏิบัติการ: ${labCode} - ${labName}\nอีเมล: ${issuedCreds.email}\nรหัสผ่านชั่วคราว: ${issuedCreds.tempPassword}\n(กรุณาเข้าสู่ระบบเพื่อตั้งรหัสผ่านใหม่และกรอกข้อมูลส่วนตัวในครั้งแรก)`
-      : `เพิ่มสิทธิ์เข้าใช้งานห้องปฏิบัติการ ${labCode} - ${labName} ให้บัญชี ${issuedCreds.email} เรียบร้อยแล้ว`;
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
-  };
-
   return (
     <div className="space-y-5">
-      {/* Issued Credentials Box */}
-      {issuedCreds && (
-        <div className="bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-300 dark:border-emerald-700/70 rounded-2xl p-5 space-y-3 shadow-sm animate-in fade-in">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-bold text-sm">
-              <ShieldCheck size={18} className="shrink-0" />
-              <span>ออกสิทธิ์เข้าใช้งานห้องแล็บสำเร็จ</span>
-            </div>
-            <button
-              onClick={() => setIssuedCreds(null)}
-              className="text-slate-400 hover:text-slate-600 dark:hover:text-white p-1"
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="bg-white dark:bg-[#0b0e16] border border-emerald-200 dark:border-emerald-800/60 rounded-xl p-3.5 text-xs space-y-1.5 font-mono">
-            <p><span className="text-slate-400">ห้องปฏิบัติการ:</span> <strong className="text-slate-900 dark:text-white">{labCode} - {labName}</strong></p>
-            <p><span className="text-slate-400">อีเมลผู้ใช้:</span> <strong className="text-emerald-700 dark:text-emerald-400">{issuedCreds.email}</strong></p>
-            {issuedCreds.tempPassword && (
-              <p><span className="text-slate-400">รหัสผ่านชั่วคราว:</span> <strong className="text-amber-600 dark:text-amber-400 text-sm">{issuedCreds.tempPassword}</strong></p>
-            )}
-          </div>
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
-            <p className="text-[11px] text-emerald-800/90 dark:text-emerald-300/90">{issuedCreds.note}</p>
-            <button
-              onClick={handleCopyCreds}
-              className="bg-[#149b5f] hover:bg-emerald-600 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-all shrink-0 cursor-pointer"
-            >
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? 'คัดลอกแล้ว!' : 'คัดลอกข้อมูลส่งให้ผู้ใช้'}
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Auto-Copied Issued Credentials Handover Card */}
+      <CredentialHandoverCard
+        creds={issuedCreds}
+        accent="emerald"
+        onClose={() => setIssuedCreds(null)}
+      />
 
       {/* Main Card */}
       <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800/90 rounded-3xl overflow-hidden shadow-xs">
@@ -239,7 +199,42 @@ export default function LabMembersManager({ labId, labName, labCode }: LabMember
                 members.map(member => (
                   <tr key={member.id} className="hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-colors">
                     <td className="px-6 py-3.5 font-bold text-slate-900 dark:text-white">
-                      {member.full_name}
+                      <div className="flex items-center gap-2.5">
+                        <UserAvatar
+                          avatarUrl={member.avatar_url}
+                          fullName={member.full_name}
+                          email={member.email}
+                          role={member.role}
+                          sizeClass="w-8 h-8"
+                          textClass="text-xs"
+                          roundedClass="rounded-xl"
+                        />
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span>{member.full_name}</span>
+                            {member.line_user_id && (
+                              <span
+                                className="bg-[#06C755]/15 text-[#06C755] border border-[#06C755]/30 px-1.5 py-0.2 rounded text-[9px] font-bold"
+                                title="เชื่อมแจ้งเตือน LINE OA แล้ว"
+                              >
+                                LINE
+                              </span>
+                            )}
+                          </div>
+                          {member.position_title && (
+                            <p className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                              {member.position_title}
+                            </p>
+                          )}
+                          {(member.medical_allergy_note || member.emergency_contact) && (
+                            <p className="text-[10px] font-normal text-rose-600 dark:text-rose-400 mt-0.5">
+                              {member.medical_allergy_note ? `⚕️ ${member.medical_allergy_note}` : ''}
+                              {member.medical_allergy_note && member.emergency_contact ? ' • ' : ''}
+                              {member.emergency_contact ? `🆘 ${member.emergency_contact}` : ''}
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     </td>
                     <td className="px-6 py-3.5 font-mono text-slate-600 dark:text-slate-300">
                       {member.email}

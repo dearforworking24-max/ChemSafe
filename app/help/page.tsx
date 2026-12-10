@@ -2,20 +2,44 @@
 
 import { useState, useEffect } from 'react';
 import { hybridDB } from '@/lib/supabase';
-import { SupportTicket, TicketCategory, UserRole } from '@/lib/multi-lab-engine';
+import {
+  SupportTicket,
+  TicketCategory,
+  UserRole,
+  Laboratory,
+  LabIncidentReport,
+  IncidentType,
+  IncidentSeverity,
+} from '@/lib/multi-lab-engine';
+import {
+  INCIDENT_TYPE_LABELS,
+  INCIDENT_SEVERITY_META,
+} from '@/components/LabIncidentsManager';
 import { 
   LifeBuoy, Send, ShieldAlert, PhoneCall, FileText, 
   CheckCircle2, Clock, AlertCircle, MessageSquare, Plus,
   HelpCircle, BookOpen, Wrench, Sparkles, Building2,
   LogIn, UserPlus, ArrowRight, ShieldCheck, Database,
-  Activity, Camera, Layers, Check
+  Activity, Camera, Layers, Check, AlertOctagon, MapPin, FlaskConical
 } from 'lucide-react';
 import Link from 'next/link';
 
 export default function HelpPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
-  const [activeTab, setActiveTab] = useState<'faqs' | 'my_tickets' | 'new_ticket'>('faqs');
+  const [activeTab, setActiveTab] = useState<'faqs' | 'lab_incident' | 'my_tickets' | 'new_ticket'>('faqs');
+
+  // Lab Incident Reporting State (Strictly for assigned Lab Members: student & staff)
+  const [assignedLabs, setAssignedLabs] = useState<Laboratory[]>([]);
+  const [incidentLabId, setIncidentLabId] = useState<string>('');
+  const [labIncidents, setLabIncidents] = useState<LabIncidentReport[]>([]);
+  const [incidentType, setIncidentType] = useState<IncidentType>('spill');
+  const [incidentSeverity, setIncidentSeverity] = useState<IncidentSeverity>('medium');
+  const [incidentLocation, setIncidentLocation] = useState<string>('');
+  const [incidentChemical, setIncidentChemical] = useState<string>('');
+  const [incidentDesc, setIncidentDesc] = useState<string>('');
+  const [isSubmittingIncident, setIsSubmittingIncident] = useState<boolean>(false);
+  const [incidentSuccessMsg, setIncidentSuccessMsg] = useState<string | null>(null);
 
   // New Ticket Form State (Logged-in only)
   const [subject, setSubject] = useState('');
@@ -33,11 +57,74 @@ export default function HelpPage() {
           setCurrentUser(user);
           const userTickets = await hybridDB.getTickets({ user_id: user.id });
           setTickets(userTickets);
+
+          if (user.role === 'student' || user.role === 'staff') {
+            const allLabs = await hybridDB.getLabs();
+            const userLabIds: string[] = Array.isArray(user.assigned_lab_ids)
+              ? user.assigned_lab_ids
+              : [];
+            const myLabs = allLabs.filter(l => userLabIds.includes(l.id));
+            setAssignedLabs(myLabs);
+
+            const activeId = hybridDB.getActiveLabId();
+            const defaultLabId =
+              myLabs.find(l => l.id === activeId)?.id || myLabs[0]?.id || '';
+            setIncidentLabId(defaultLabId);
+            if (defaultLabId) {
+              const reports = await hybridDB.getIncidentReports(defaultLabId);
+              setLabIncidents(reports);
+            }
+          }
         } catch (e) {}
       }
     }
     load();
   }, []);
+
+  const handleIncidentLabChange = async (newLabId: string) => {
+    setIncidentLabId(newLabId);
+    if (newLabId) {
+      const reports = await hybridDB.getIncidentReports(newLabId);
+      setLabIncidents(reports);
+    } else {
+      setLabIncidents([]);
+    }
+  };
+
+  const handleSubmitIncident = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !incidentLabId) return;
+    setIsSubmittingIncident(true);
+    setIncidentSuccessMsg(null);
+    try {
+      const selectedLab = assignedLabs.find(l => l.id === incidentLabId);
+      const created = await hybridDB.createIncidentReport({
+        lab_id: incidentLabId,
+        lab_name: selectedLab
+          ? `${selectedLab.lab_code} - ${selectedLab.name_th}`
+          : incidentLabId,
+        reporter_id: currentUser.id,
+        reporter_name: currentUser.full_name || currentUser.email,
+        reporter_email: currentUser.email,
+        incident_type: incidentType,
+        severity: incidentSeverity,
+        chemical_name: incidentChemical.trim(),
+        location_detail: incidentLocation.trim(),
+        description: incidentDesc.trim(),
+      });
+      setLabIncidents([created, ...labIncidents]);
+      setIncidentChemical('');
+      setIncidentLocation('');
+      setIncidentDesc('');
+      setIncidentSuccessMsg(
+        'บันทึกเหตุฉุกเฉินและส่งแจ้งเตือนด่วนไปยังผู้ดูแลห้องปฏิบัติการผ่าน LINE OA เรียบร้อยแล้ว!'
+      );
+    } catch (err: any) {
+      alert(err?.message || 'ไม่สามารถส่งรายงานอุบัติเหตุได้');
+    } finally {
+      setIsSubmittingIncident(false);
+    }
+  };
 
   const handleSubmitTicket = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -303,7 +390,7 @@ export default function HelpPage() {
 
       {/* 📑 Tabs for Logged-In Users */}
       {currentUser && (
-        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
           <button
             onClick={() => setActiveTab('faqs')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
@@ -314,6 +401,19 @@ export default function HelpPage() {
           >
             <HelpCircle size={15} /> คำแนะนำความปลอดภัย (FAQs)
           </button>
+
+          {(currentUser.role === 'student' || currentUser.role === 'staff') && assignedLabs.length > 0 && (
+            <button
+              onClick={() => setActiveTab('lab_incident')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'lab_incident'
+                  ? 'bg-red-600 text-white shadow-xs'
+                  : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/70 border border-red-200 dark:border-red-900/60'
+              }`}
+            >
+              <AlertOctagon size={15} /> แจ้งอุบัติเหตุ / สารรั่วไหลในแล็บ
+            </button>
+          )}
 
           <button
             onClick={() => setActiveTab('new_ticket')}
@@ -408,6 +508,221 @@ export default function HelpPage() {
           </div>
         </div>
       )}
+
+      {/* TAB 1B: Lab Incident & Spill Reporting (Strictly for Assigned Lab Members Only) */}
+      {currentUser &&
+        (currentUser.role === 'student' || currentUser.role === 'staff') &&
+        activeTab === 'lab_incident' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-6 bg-white dark:bg-[#0e121b] border border-red-200 dark:border-red-900/50 rounded-3xl p-5 sm:p-6 shadow-xs space-y-4">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <AlertOctagon size={19} className="text-red-600 dark:text-red-400" />
+                  แจ้งอุบัติเหตุ / สารเคมีหกรั่วไหลในห้องปฏิบัติการ
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  รายงานนี้จะส่งแจ้งเตือนด่วนแบบ Flex Message เข้า LINE OA ของผู้ดูแลห้องปฏิบัติการที่คุณสังกัดทันที (ไม่เปิดเผยต่อบุคคลภายนอก)
+                </p>
+              </div>
+
+              {incidentSuccessMsg && (
+                <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 p-3.5 rounded-xl text-emerald-800 dark:text-emerald-300 text-xs flex items-center gap-2">
+                  <CheckCircle2 size={16} className="shrink-0 text-emerald-600" />
+                  <span>{incidentSuccessMsg}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitIncident} className="space-y-3.5 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    ห้องปฏิบัติการที่เกิดเหตุ *
+                  </label>
+                  <select
+                    value={incidentLabId}
+                    onChange={e => handleIncidentLabChange(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-[#131722] border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white font-semibold focus:outline-none focus:border-red-500"
+                  >
+                    {assignedLabs.map(l => (
+                      <option key={l.id} value={l.id}>
+                        {l.lab_code} - {l.name_th} ({l.room_number})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      ประเภทอุบัติเหตุ *
+                    </label>
+                    <select
+                      value={incidentType}
+                      onChange={e => setIncidentType(e.target.value as IncidentType)}
+                      className="w-full bg-slate-50 dark:bg-[#131722] border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-red-500"
+                    >
+                      {Object.entries(INCIDENT_TYPE_LABELS).map(([k, label]) => (
+                        <option key={k} value={k}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      ระดับความรุนแรง *
+                    </label>
+                    <select
+                      value={incidentSeverity}
+                      onChange={e => setIncidentSeverity(e.target.value as IncidentSeverity)}
+                      className="w-full bg-slate-50 dark:bg-[#131722] border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-red-500"
+                    >
+                      <option value="low">🟢 เล็กน้อย (ควบคุมพื้นที่ได้แล้ว)</option>
+                      <option value="medium">🟡 ปานกลาง (ต้องใช้ชุด Spill Kit)</option>
+                      <option value="high">🟠 รุนแรง (สัมผัสสาร / ต้องการความช่วยเหลือ)</option>
+                      <option value="critical">🔴 วิกฤตฉุกเฉิน (ไฟไหม้ / แก๊สพิษ / ส่งแพทย์)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      จุดเกิดเหตุในห้องแล็บ *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="เช่น โต๊ะปฏิบัติการ 3 / หน้าตู้ดูดควัน"
+                      value={incidentLocation}
+                      onChange={e => setIncidentLocation(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-[#131722] border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-red-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      สารเคมีที่เกี่ยวข้อง (ถ้ามี)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="เช่น กรดไฮโดรคลอริก 37%"
+                      value={incidentChemical}
+                      onChange={e => setIncidentChemical(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-[#131722] border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-red-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    รายละเอียดเหตุการณ์และการปฐมพยาบาลเบื้องต้น *
+                  </label>
+                  <textarea
+                    required
+                    rows={3}
+                    placeholder="ระบุสิ่งที่เกิดขึ้น ปริมาณที่หก ผู้ได้รับบาดเจ็บ (ถ้ามี) และการกั้นพื้นที่เบื้องต้น..."
+                    value={incidentDesc}
+                    onChange={e => setIncidentDesc(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-[#131722] border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-red-500 resize-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingIncident}
+                  className="w-full bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-bold py-3 rounded-xl shadow-md shadow-red-600/25 flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <Send size={15} /> ส่งแจ้งเหตุฉุกเฉินถึงผู้ดูแลห้องแล็บทันที
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-6 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Clock size={16} className="text-red-500" />
+                  สถานะรายงานอุบัติเหตุในห้องแล็บนี้ ({labIncidents.length})
+                </h4>
+                {currentUser.role === 'staff' && (
+                  <Link
+                    href="/admin?tab=incidents"
+                    className="text-xs font-bold text-[#149b5f] dark:text-emerald-400 hover:underline"
+                  >
+                    จัดการและปิดเคสในหน้าผู้ดูแลแล็บ →
+                  </Link>
+                )}
+              </div>
+
+              {labIncidents.length === 0 ? (
+                <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">
+                  ยังไม่มีประวัติการแจ้งอุบัติเหตุในห้องปฏิบัติการนี้
+                </div>
+              ) : (
+                <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
+                  {labIncidents.map(rep => {
+                    const sev =
+                      INCIDENT_SEVERITY_META[rep.severity] || INCIDENT_SEVERITY_META.medium;
+                    return (
+                      <div
+                        key={rep.id}
+                        className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2 shadow-xs text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-black text-red-600 dark:text-red-400">
+                              {rep.incident_no}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${sev.badgeClass}`}
+                            >
+                              {sev.label}
+                            </span>
+                          </div>
+                          {rep.status === 'resolved' ? (
+                            <span className="bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                              ✓ แก้ไขเรียบร้อยแล้ว
+                            </span>
+                          ) : (
+                            <span className="bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                              ⏳ รอผู้ดูแลแล็บดำเนินการ
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="font-bold text-slate-900 dark:text-white">
+                          {INCIDENT_TYPE_LABELS[rep.incident_type] || rep.incident_type}
+                        </p>
+
+                        <div className="flex flex-wrap gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin size={12} className="text-red-500" /> {rep.location_detail}
+                          </span>
+                          {rep.chemical_name && (
+                            <span className="inline-flex items-center gap-1">
+                              <FlaskConical size={12} className="text-amber-500" /> {rep.chemical_name}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#131722] p-2.5 rounded-xl border border-slate-200/70 dark:border-slate-800">
+                          {rep.description}
+                        </p>
+
+                        {rep.resolution_note && (
+                          <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 p-2.5 rounded-xl text-[11px] text-emerald-900 dark:text-emerald-200">
+                            <strong>การดำเนินการโดย {rep.resolved_by || 'ผู้ดูแลแล็บ'}:</strong>{' '}
+                            {rep.resolution_note}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
       {/* TAB 2: New Ticket Form (Logged-in Only) */}
       {currentUser && activeTab === 'new_ticket' && (
