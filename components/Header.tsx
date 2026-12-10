@@ -104,6 +104,57 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
   useEffect(() => {
     loadUserData();
 
+    // Handle redirect back from 1-Click LINE Login OAuth (/api/auth/line/callback)
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      const lineLinked = url.searchParams.get('line_linked');
+      const lineUid = url.searchParams.get('line_uid');
+      const lineName = url.searchParams.get('line_name');
+      const lineError = url.searchParams.get('line_error');
+
+      if (lineLinked === '1' && lineUid) {
+        url.searchParams.delete('line_linked');
+        url.searchParams.delete('line_uid');
+        url.searchParams.delete('line_name');
+        window.history.replaceState({}, '', url.pathname + url.search);
+
+        const rawSession = localStorage.getItem('chemSafeUser');
+        if (rawSession) {
+          try {
+            const parsed = JSON.parse(rawSession);
+            void hybridDB
+              .updateUserProfile(parsed.id, parsed.email, {
+                line_user_id: lineUid,
+                line_notify_enabled: true,
+              })
+              .then(() => {
+                sessionStorage.setItem(
+                  'chemsafe_line_flash',
+                  `เชื่อมต่อบัญชี LINE${lineName ? ` (${lineName})` : ''} สำเร็จเรียบร้อยแล้ว!`
+                );
+                window.dispatchEvent(new Event('chemsafe:profile-updated'));
+                setIsProfileModalOpen(true);
+              });
+          } catch (e) {}
+        }
+      } else if (lineError) {
+        url.searchParams.delete('line_error');
+        window.history.replaceState({}, '', url.pathname + url.search);
+
+        const msgMap: Record<string, string> = {
+          cancelled: 'ยกเลิกการเชื่อมต่อผ่านหน้าล็อกอิน LINE',
+          missing_login_config:
+            'ยังไม่ได้ตั้งค่าคีย์ LINE_LOGIN_CHANNEL_ID บนเซิร์ฟเวอร์ — สามารถสแกน QR Code หรือกดปุ่มเปิดแชท LINE ด้านล่างเพื่อผูกบัญชีอัตโนมัติแทนได้ทันทีครับ',
+          expired: 'เซสชันการเชื่อมต่อหมดอายุ กรุณากดปุ่มเชื่อมต่อใหม่อีกครั้ง',
+        };
+        sessionStorage.setItem(
+          'chemsafe_line_flash_error',
+          msgMap[lineError] || 'ไม่สามารถเชื่อมต่อผ่าน LINE Login ได้ กรุณาลองวิธีสแกน QR Code แทนครับ'
+        );
+        setIsProfileModalOpen(true);
+      }
+    }
+
     // Close dropdown on click outside
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
