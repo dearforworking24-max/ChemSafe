@@ -26,6 +26,11 @@ import {
   MessageCircle,
   BellRing,
   Briefcase,
+  QrCode,
+  ExternalLink,
+  RefreshCw,
+  Unlink,
+  ChevronDown,
 } from 'lucide-react';
 
 interface ProfileModalProps {
@@ -52,9 +57,23 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
   const [emergencyContact, setEmergencyContact] = useState('');
   const [medicalAllergyNote, setMedicalAllergyNote] = useState('');
 
-  // LINE Official Account Notification Fields
+  // LINE Official Account Notification & 1-Click Linking Fields
   const [lineUserId, setLineUserId] = useState('');
   const [lineNotifyEnabled, setLineNotifyEnabled] = useState(true);
+  const [lineServerStatus, setLineServerStatus] = useState<{
+    loaded: boolean;
+    lineLoginConfigured: boolean;
+    lineMessagingConfigured: boolean;
+    oaBasicId: string;
+  }>({
+    loaded: false,
+    lineLoginConfigured: false,
+    lineMessagingConfigured: false,
+    oaBasicId: '@710wtvax',
+  });
+  const [showQrPanel, setShowQrPanel] = useState(false);
+  const [showManualLineInput, setShowManualLineInput] = useState(false);
+  const [isCheckingWebhookLink, setIsCheckingWebhookLink] = useState(false);
   const [isTestingLine, setIsTestingLine] = useState(false);
   const [lineTestNotice, setLineTestNotice] = useState<string | null>(null);
 
@@ -75,13 +94,42 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
     setLineTestNotice(null);
     setErrorMsg(null);
     setSuccessMsg(null);
+    setShowManualLineInput(false);
+
+    if (typeof window !== 'undefined') {
+      const flashOk = sessionStorage.getItem('chemsafe_line_flash');
+      if (flashOk) {
+        sessionStorage.removeItem('chemsafe_line_flash');
+        setLineTestNotice(flashOk);
+      }
+      const flashErr = sessionStorage.getItem('chemsafe_line_flash_error');
+      if (flashErr) {
+        sessionStorage.removeItem('chemsafe_line_flash_error');
+        setErrorMsg(flashErr);
+        setShowQrPanel(true);
+      }
+    }
 
     async function loadProfileAndLabs() {
-      const [allLabs, allUsers] = await Promise.all([
+      const [allLabs, allUsers, statusResp] = await Promise.all([
         hybridDB.getLabs(),
         hybridDB.getUsers(),
+        fetch('/api/auth/line/status')
+          .then(r => r.json())
+          .catch(() => null),
       ]);
       setLabs(allLabs);
+
+      if (statusResp && statusResp.ok) {
+        setLineServerStatus({
+          loaded: true,
+          lineLoginConfigured: Boolean(statusResp.lineLoginConfigured),
+          lineMessagingConfigured: Boolean(statusResp.lineMessagingConfigured),
+          oaBasicId: statusResp.oaBasicId || '@710wtvax',
+        });
+      } else {
+        setLineServerStatus(prev => ({ ...prev, loaded: true }));
+      }
 
       const userSession = localStorage.getItem('chemSafeUser');
       if (userSession) {
@@ -130,6 +178,43 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
     }
   };
 
+  const handleCheckWebhookLinked = async () => {
+    setIsCheckingWebhookLink(true);
+    setErrorMsg(null);
+    setLineTestNotice(null);
+    try {
+      const allUsers = await hybridDB.getUsers();
+      const refreshed = allUsers.find(
+        u => u.id === user.id || u.email.toLowerCase() === String(user.email || '').toLowerCase()
+      );
+      if (refreshed?.line_user_id) {
+        setLineUserId(refreshed.line_user_id);
+        setLineNotifyEnabled(true);
+        await hybridDB.updateUserProfile(user.id, user.email, {
+          line_user_id: refreshed.line_user_id,
+          line_notify_enabled: true,
+        });
+        setShowQrPanel(false);
+        setLineTestNotice('ตรวจพบการผูกบัญชีจากแชท LINE สำเร็จเรียบร้อยแล้ว!');
+      } else {
+        setErrorMsg(
+          'ยังไม่พบข้อมูลผูกบัญชีจากแชท LINE — กรุณากดส่งข้อความ "ผูกบัญชี ' +
+            user.email +
+            '" ในห้องแชท LINE OA ก่อน แล้วกดเช็กสถานะอีกครั้งครับ'
+        );
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'ไม่สามารถตรวจสอบสถานะการผูกบัญชีได้');
+    } finally {
+      setIsCheckingWebhookLink(false);
+    }
+  };
+
+  const handleUnlinkLine = async () => {
+    setLineUserId('');
+    setLineTestNotice('ยกเลิกการเชื่อมบัญชี LINE แล้ว (อย่าลืมกดบันทึกข้อมูลโปรไฟล์เพื่อยืนยัน)');
+  };
+
   const handleTestLineNotification = async () => {
     setLineTestNotice(null);
     setErrorMsg(null);
@@ -152,15 +237,13 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
       );
 
       if (!res.ok) {
-        setErrorMsg(res.message || 'ไม่สามารถส่งข้อความทดสอบได้ กรุณาตรวจสอบ LINE User ID');
+        setErrorMsg(res.message || 'ไม่สามารถส่งข้อความทดสอบได้');
       } else if (res.simulated) {
         setLineTestNotice(
-          lineUserId.trim()
-            ? 'แสดงตัวอย่างข้อความ LINE Flex Message บนหน้าจอแล้ว (ยังไม่ได้ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN บนเซิร์ฟเวอร์)'
-            : 'แสดงตัวอย่างการ์ดแจ้งเตือน LINE OA มุมขวาบนของหน้าจอเรียบร้อย (โหมดจำลอง)'
+          'แสดงตัวอย่างการ์ดแจ้งเตือน LINE OA Flex Message มุมขวาบนของหน้าจอเรียบร้อย (โหมดจำลอง)'
         );
       } else {
-        setLineTestNotice('ส่งข้อความ Flex Message เข้าแอป LINE ของคุณเรียบร้อยแล้ว!');
+        setLineTestNotice('ส่งการ์ดแจ้งเตือน Flex Message เข้าแอป LINE ของคุณเรียบร้อยแล้ว!');
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'เกิดข้อผิดพลาดในการทดสอบส่ง LINE');
@@ -264,6 +347,25 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
           .map(l => `${l.lab_code} - ${l.name_th} (${l.room_number})`);
 
   const pwStrength = evaluatePasswordStrength(newPassword);
+
+  const currentReturnPath =
+    typeof window !== 'undefined'
+      ? window.location.pathname + window.location.search
+      : '/';
+  const oneClickLineOAuthUrl = `/api/auth/line/connect?userId=${encodeURIComponent(
+    user.id || ''
+  )}&email=${encodeURIComponent(user.email || '')}&returnTo=${encodeURIComponent(
+    currentReturnPath
+  )}`;
+
+  const oaId = lineServerStatus.oaBasicId || '@710wtvax';
+  const prefilledLineChatUrl = `https://line.me/R/oaMessage/${encodeURIComponent(
+    oaId
+  )}/?${encodeURIComponent(`ผูกบัญชี ${user.email}`)}`;
+  const prefilledLineQrImg = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=8&data=${encodeURIComponent(
+    prefilledLineChatUrl
+  )}`;
+  const isLineLinked = Boolean(lineUserId.trim());
 
   return (
     <div className="fixed inset-0 bg-black/70 dark:bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
@@ -568,16 +670,16 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
             </div>
           )}
 
-          {/* 5. LINE Official Account Notification Integration */}
-          <div className="bg-[#06C755]/8 dark:bg-[#06C755]/10 border border-[#06C755]/30 rounded-2xl p-4 space-y-3">
+          {/* 5. 1-Click LINE Connection & QR Shortcut (No raw U... input required!) */}
+          <div className="bg-[#06C755]/8 dark:bg-[#06C755]/10 border border-[#06C755]/30 rounded-2xl p-4 space-y-3.5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <MessageCircle size={15} className="text-[#06C755]" />
-                  เชื่อมบัญชีแจ้งเตือนผ่าน LINE Official Account (LINE Messaging API)
+                  <MessageCircle size={16} className="text-[#06C755]" />
+                  การแจ้งเตือนอัตโนมัติผ่าน LINE ({oaId})
                 </h4>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                  รับแจ้งเตือนแบบ Flex Message ทันทีเมื่อมีคำขอเบิกสาร อนุมัติจ่ายสาร สต็อกต่ำกว่าเกณฑ์ หรือแจ้งอุบัติเหตุในห้องแล็บ
+                  รับแจ้งเตือนการ์ดสี Flex Message ทันทีเมื่อมีคำขอเบิกสาร อนุมัติจ่ายสาร สต็อกต่ำ หรือแจ้งเหตุฉุกเฉินในแล็บ
                 </p>
               </div>
 
@@ -594,41 +696,189 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
               </label>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                placeholder="LINE User ID (เช่น U1234567890abcdef...)"
-                value={lineUserId}
-                onChange={e => setLineUserId(e.target.value)}
-                className="flex-1 bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#06C755]"
-              />
+            {/* Admin-only subtle reminder if Vercel doesn't have LINE_CHANNEL_ACCESS_TOKEN yet */}
+            {user.role === 'superadmin' &&
+              !isMockMode &&
+              lineServerStatus.loaded &&
+              !lineServerStatus.lineMessagingConfigured && (
+                <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/70 rounded-xl p-2.5 text-[11px] text-amber-900 dark:text-amber-200">
+                  ⚠️ <strong>สำหรับแอดมินระบบ:</strong> เซิร์ฟเวอร์ Vercel ยังไม่มีค่า{' '}
+                  <code className="font-mono font-bold">LINE_CHANNEL_ACCESS_TOKEN</code> (หรือเพิ่มแล้วแต่ยังไม่ได้กด{' '}
+                  <strong>Redeploy</strong> ที่แท็บ Deployments บน Vercel)
+                </div>
+              )}
+
+            {isLineLinked ? (
+              /* CONNECTED STATE */
+              <div className="bg-white dark:bg-[#0e121b] border border-[#06C755]/40 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#06C755] text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <CheckCircle size={18} />
+                  </div>
+                  <div>
+                    <p className="text-xs font-black text-emerald-700 dark:text-emerald-400">
+                      เชื่อมต่อกับบัญชี LINE เรียบร้อยแล้ว
+                    </p>
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      รหัสอ้างอิง: {lineUserId.slice(0, 6)}•••••{lineUserId.slice(-5)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isTestingLine}
+                    onClick={handleTestLineNotification}
+                    className="bg-[#06C755] hover:bg-[#05b34c] disabled:opacity-60 text-white text-xs font-bold px-3.5 py-2 rounded-xl inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                  >
+                    {isTestingLine ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <BellRing size={14} />
+                    )}
+                    ทดสอบส่งเข้า LINE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleUnlinkLine}
+                    className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-red-300 hover:text-red-600 text-xs font-semibold text-slate-600 dark:text-slate-400 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Unlink size={13} /> ยกเลิกเชื่อม
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* UNLINKED STATE: 1-Click Connect + QR Shortcut */
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {/* Button 1: 1-Click LINE Login OAuth (like myHorpark) */}
+                  {lineServerStatus.lineLoginConfigured ? (
+                    <a
+                      href={oneClickLineOAuthUrl}
+                      className="bg-[#06C755] hover:bg-[#05b34c] text-white font-bold text-xs px-4 py-3 rounded-xl shadow-md shadow-[#06C755]/20 flex items-center justify-center gap-2 transition-all"
+                    >
+                      <MessageCircle size={16} className="fill-white" />
+                      เชื่อมต่อกับ LINE คลิกเดียว
+                    </a>
+                  ) : (
+                    <a
+                      href={prefilledLineChatUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setShowQrPanel(true)}
+                      className="bg-[#06C755] hover:bg-[#05b34c] text-white font-bold text-xs px-4 py-3 rounded-xl shadow-md shadow-[#06C755]/20 flex items-center justify-center gap-2 transition-all"
+                    >
+                      <ExternalLink size={15} />
+                      คลิกเปิดแอป LINE เพื่อเชื่อมบัญชี
+                    </a>
+                  )}
+
+                  {/* Button 2: Toggle QR Code Shortcut (@710wtvax) */}
+                  <button
+                    type="button"
+                    onClick={() => setShowQrPanel(prev => !prev)}
+                    className="bg-white dark:bg-[#0e121b] hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-800 dark:text-slate-200 border border-[#06C755]/40 font-bold text-xs px-4 py-3 rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  >
+                    <QrCode size={15} className="text-[#06C755]" />
+                    {showQrPanel ? 'ซ่อนคิวอาร์โค้ด' : `สแกน QR ผูกบัญชี (${oaId})`}
+                  </button>
+                </div>
+
+                {/* Demo-only Test Simulator Button when in local mode */}
+                {isMockMode && (
+                  <button
+                    type="button"
+                    disabled={isTestingLine}
+                    onClick={handleTestLineNotification}
+                    className="w-full bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-bold py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <BellRing size={14} /> ทดสอบดูตัวอย่างการ์ดแจ้งเตือน LINE บนหน้าจอ (โหมดจำลอง Demo)
+                  </button>
+                )}
+
+                {/* Expandable QR Code & Auto-Prefilled Chat Panel */}
+                {showQrPanel && (
+                  <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-4 animate-in fade-in duration-150">
+                    <div className="bg-white p-2 rounded-xl border border-slate-200 shrink-0 shadow-xs">
+                      <img
+                        src={prefilledLineQrImg}
+                        alt={`QR Code เชื่อม LINE ${oaId}`}
+                        className="w-28 h-28 object-contain"
+                      />
+                    </div>
+                    <div className="space-y-2 text-xs flex-1">
+                      <p className="font-bold text-slate-900 dark:text-white">
+                        สแกนด้วยกล้องมือถือ หรือกดเปิดแอป LINE
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                        ระบบพิมพ์ข้อความ{' '}
+                        <code className="bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded font-mono text-emerald-700 dark:text-emerald-300">
+                          ผูกบัญชี {user.email}
+                        </code>{' '}
+                        เตรียมไว้ให้ในช่องแชทอัตโนมัติ แค่กดปุ่ม <strong>ส่ง (Send)</strong> ในแอป LINE 1 ครั้งแล้วกดปุ่มเช็กสถานะด้านล่างได้เลยครับ
+                      </p>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <a
+                          href={prefilledLineChatUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bg-[#06C755] hover:bg-[#05b34c] text-white font-bold text-[11px] px-3 py-1.5 rounded-lg inline-flex items-center gap-1"
+                        >
+                          <ExternalLink size={12} /> เปิดในแอป LINE
+                        </a>
+                        <button
+                          type="button"
+                          disabled={isCheckingWebhookLink}
+                          onClick={handleCheckWebhookLinked}
+                          className="bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-[11px] px-3 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {isCheckingWebhookLink ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <RefreshCw size={12} />
+                          )}
+                          กดส่งใน LINE แล้ว คลิกเช็กสถานะ
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Optional Advanced Manual Input (Hidden by default so normal users aren't confused!) */}
+            <div className="pt-1">
               <button
                 type="button"
-                disabled={isTestingLine}
-                onClick={handleTestLineNotification}
-                className="bg-[#06C755] hover:bg-[#05b34c] disabled:opacity-60 text-white text-xs font-bold px-3.5 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors shrink-0 cursor-pointer"
+                onClick={() => setShowManualLineInput(prev => !prev)}
+                className="text-[11px] text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
               >
-                {isTestingLine ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <BellRing size={14} />
-                )}
-                ทดสอบส่งเข้า LINE
+                <ChevronDown
+                  size={12}
+                  className={`transition-transform ${showManualLineInput ? 'rotate-180' : ''}`}
+                />
+                ตั้งค่ารหัส LINE User ID ด้วยตนเอง (ขั้นสูง)
               </button>
-            </div>
 
-            <div className="text-[11px] text-slate-600 dark:text-slate-400 bg-white/80 dark:bg-[#0e121b]/80 rounded-xl p-2.5 border border-slate-200/70 dark:border-slate-800 space-y-1">
-              <p>
-                💡 <strong>วิธีเชื่อมอัตโนมัติ:</strong> เพิ่มเพื่อน LINE OA ของระบบ แล้วพิมพ์ข้อความ{' '}
-                <code className="bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded font-mono text-emerald-700 dark:text-emerald-300">
-                  ผูกบัญชี {user.email}
-                </code>{' '}
-                บอทจะเชื่อม LINE User ID เข้ากับบัญชีนี้ทันที (หรือพิมพ์ <code className="font-mono">ID</code> เพื่อขอดูรหัส)
-              </p>
-              {isMockMode && (
-                <p className="text-emerald-700 dark:text-emerald-400 font-medium">
-                  🧪 โหมดทดสอบ (Demo): กดปุ่ม &ldquo;ทดสอบส่งเข้า LINE&rdquo; เพื่อดูตัวอย่างการ์ด LINE OA Flex Message บนหน้าจอได้ทันทีโดยไม่ต้องใช้โทเคนจริง
-                </p>
+              {showManualLineInput && (
+                <div className="mt-2 flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    placeholder="วางรหัส LINE User ID ที่ขึ้นต้นด้วย U... (33 ตัวอักษร)"
+                    value={lineUserId}
+                    onChange={e => setLineUserId(e.target.value)}
+                    className="flex-1 bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#06C755]"
+                  />
+                  <button
+                    type="button"
+                    disabled={isTestingLine}
+                    onClick={handleTestLineNotification}
+                    className="bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <BellRing size={13} /> ทดสอบรหัสนี้
+                  </button>
+                </div>
               )}
             </div>
 
