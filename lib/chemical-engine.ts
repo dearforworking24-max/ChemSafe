@@ -27,6 +27,7 @@ export interface ChemicalItem {
   risk_level: RiskLevel;
   reactive_group: ReactiveGroup;
   quantity: number;
+  min_quantity?: number;
   unit: string;
   storage_location: string; // เช่น 'ตู้ดูดควัน A-01', 'ตู้เก็บสารไวไฟ F-02', 'ตู้เก็บกรด AC-01'
   shelf_code: string;
@@ -53,6 +54,60 @@ export interface ChemicalItem {
   };
   storage_rules: string;
   disposal_instructions: string;
+}
+
+export function getEffectiveMinQuantity(
+  chem: Pick<ChemicalItem, 'min_quantity' | 'unit'>
+): number {
+  if (typeof chem.min_quantity === 'number' && chem.min_quantity > 0) {
+    return chem.min_quantity;
+  }
+  const u = (chem.unit || '').trim().toLowerCase();
+  if (u === 'l' || u === 'kg') return 1;
+  if (u === 'g') return 200;
+  return 500;
+}
+
+export function isChemicalLowStock(
+  chem: Pick<ChemicalItem, 'quantity' | 'min_quantity' | 'unit'>
+): boolean {
+  return (chem.quantity || 0) <= getEffectiveMinQuantity(chem);
+}
+
+export function getChemicalExpiryStatus(
+  expireDate?: string,
+  warnDays = 30
+): {
+  status: 'none' | 'expired' | 'expiring_soon' | 'valid';
+  daysLeft: number | null;
+  label: string;
+} {
+  if (!expireDate || !expireDate.trim()) {
+    return { status: 'none', daysLeft: null, label: 'ยังไม่ระบุวันหมดอายุ' };
+  }
+  const parsed = new Date(`${expireDate.trim()}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return { status: 'none', daysLeft: null, label: expireDate };
+  }
+  const now = new Date();
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const daysLeft = Math.round((parsed.getTime() - todayMidnight.getTime()) / 86400000);
+
+  if (daysLeft < 0) {
+    return {
+      status: 'expired',
+      daysLeft,
+      label: `หมดอายุแล้ว (${Math.abs(daysLeft)} วัน)`,
+    };
+  }
+  if (daysLeft <= warnDays) {
+    return {
+      status: 'expiring_soon',
+      daysLeft,
+      label: daysLeft === 0 ? 'หมดอายุวันนี้' : `ใกล้หมดอายุใน ${daysLeft} วัน`,
+    };
+  }
+  return { status: 'valid', daysLeft, label: expireDate };
 }
 
 // ฐานข้อมูลสารเคมีมาตรฐานประจำห้องปฏิบัติการ

@@ -14,6 +14,7 @@ DROP TABLE IF EXISTS user_safety_trainings CASCADE;
 DROP TABLE IF EXISTS chemical_incompatibilities CASCADE;
 DROP TABLE IF EXISTS chemical_waste_logs CASCADE;
 DROP TABLE IF EXISTS master_chemical_catalog CASCADE;
+DROP TABLE IF EXISTS system_logs CASCADE;
 DROP TABLE IF EXISTS support_tickets CASCADE;
 DROP TABLE IF EXISTS requisitions CASCADE;
 DROP TABLE IF EXISTS usage_logs CASCADE;
@@ -59,6 +60,7 @@ CREATE TABLE users (
   phone TEXT,
   assigned_lab_ids TEXT[] DEFAULT ARRAY[]::TEXT[],
   must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
+  reset_requested_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -91,6 +93,7 @@ CREATE TABLE chemicals (
     'cyanide', 'sulfide', 'organic_solvent', 'salt_neutral'
   )),
   quantity NUMERIC NOT NULL DEFAULT 0,
+  min_quantity NUMERIC,
   unit TEXT NOT NULL DEFAULT 'ml',
   storage_location TEXT,
   shelf_code TEXT,
@@ -170,7 +173,7 @@ CREATE TABLE support_tickets (
   user_role TEXT,
   lab_id TEXT REFERENCES laboratories(id) ON DELETE SET NULL,
   lab_name TEXT,
-  category TEXT NOT NULL DEFAULT 'other' CHECK (category IN ('chemical_request', 'safety_hazard', 'lab_access', 'system_issue', 'other')),
+  category TEXT NOT NULL DEFAULT 'other' CHECK (category IN ('chemical_request', 'safety_hazard', 'lab_access', 'system_issue', 'password_reset', 'other')),
   subject TEXT NOT NULL,
   message TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved')),
@@ -207,6 +210,24 @@ ALTER TABLE support_tickets ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Allow client access support_tickets" ON support_tickets FOR ALL TO anon USING (true) WITH CHECK (true);
 
 -- ====================================================================
+-- 8. SYSTEM_LOGS TABLE (บันทึกกิจกรรมระดับระบบหลังบ้านแบบ Append-Only ไม่เก็บสต็อกในแล็บ)
+-- ====================================================================
+CREATE TABLE system_logs (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL CHECK (category IN ('LAB_MANAGEMENT', 'OWNER_PROVISION', 'SECURITY_AUTH', 'ACCOUNT_STATUS', 'SUPPORT_TICKET')),
+  action TEXT NOT NULL,
+  actor_email TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  organization TEXT,
+  target_label TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE system_logs ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Allow read system_logs" ON system_logs FOR SELECT TO anon USING (true);
+CREATE POLICY "Allow append system_logs" ON system_logs FOR INSERT TO anon WITH CHECK (true);
+
+-- ====================================================================
 -- INITIAL PRODUCTION BOOTSTRAP ACCOUNT (1 SUPERADMIN ONLY — NO MOCK DATA)
 -- Email: superadmin@chemsafe.com
 -- Initial Temporary Password: Admin@ChemSafe2026
@@ -229,7 +250,7 @@ INSERT INTO users (
 ) VALUES (
   'user-superadmin-01',
   'superadmin@chemsafe.com',
-  '0c3ac702398196dc039c8d98c35c9d2600a7b5abbbf44e379be9ece8fac46eb6',
+  'pbkdf2_100k$0991c9e90eb56d2579d4b9ea5f857a11beb8a03b0afc8ded99ac725c4cbaef2a',
   'salt_prod_bootstrap_2026',
   'ผู้ดูแลระบบสูงสุด (System Admin)',
   'superadmin',

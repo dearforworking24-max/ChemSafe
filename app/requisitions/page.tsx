@@ -5,7 +5,7 @@ import { hybridDB } from '@/lib/supabase';
 import { RequisitionItem, Laboratory, ChemicalItem } from '@/lib/multi-lab-engine';
 import { 
   FileSpreadsheet, Plus, CheckCircle, XCircle, Clock, 
-  Search, ShieldAlert, ArrowRight, X, Save, Loader2, AlertCircle, PackageCheck
+  Search, ShieldAlert, ArrowRight, X, Save, Loader2, AlertCircle, PackageCheck, Printer
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -35,6 +35,10 @@ export default function RequisitionsPage() {
     if (userSession) {
       try {
         const parsed = JSON.parse(userSession);
+        if (parsed.role === 'superadmin') {
+          window.location.href = '/superadmin';
+          return;
+        }
         setCurrentUser(parsed);
         setIsAuthorized(true);
         loadData(parsed);
@@ -578,47 +582,54 @@ export default function RequisitionsPage() {
                         )}
                       </td>
                       <td className="px-6 py-4 text-right">
-                        {canStaffManageReq(req) ? (
-                          <div className="flex justify-end gap-1.5">
-                            {req.status === 'pending' && (
-                              <>
-                                <button
-                                  onClick={() => handleApprove(req.id)}
-                                  className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1 rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer"
-                                >
-                                  อนุมัติ
-                                </button>
-                                <button
-                                  onClick={() => handleReject(req.id)}
-                                  className="bg-red-600 hover:bg-red-500 text-white px-3 py-1 rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer"
-                                >
-                                  ปฏิเสธ
-                                </button>
-                              </>
-                            )}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <Link
+                            href={`/print/requisition/${req.id}`}
+                            target="_blank"
+                            className="inline-flex items-center gap-1 text-xs bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-lg font-semibold transition-colors"
+                            title="พิมพ์ใบเบิกสารเคมีขนาด A4"
+                          >
+                            <Printer size={12} className="text-[#149b5f]" /> ใบเบิก A4
+                          </Link>
 
-                            {req.status === 'approved' && (
-                              <button
-                                onClick={() => handleDispense(req.id)}
-                                className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 shadow-sm cursor-pointer"
-                              >
-                                <PackageCheck size={14} /> จ่ายสารและตัดสต๊อก
-                              </button>
-                            )}
+                          {canStaffManageReq(req) ? (
+                            <>
+                              {req.status === 'pending' && (
+                                <>
+                                  <button
+                                    onClick={() => handleApprove(req.id)}
+                                    className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1 rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer"
+                                  >
+                                    อนุมัติ
+                                  </button>
+                                  <button
+                                    onClick={() => handleReject(req.id)}
+                                    className="bg-red-600 hover:bg-red-500 text-white px-3 py-1 rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer"
+                                  >
+                                    ปฏิเสธ
+                                  </button>
+                                </>
+                              )}
 
-                            {req.status === 'dispensed' && (
-                              <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">✓ จ่ายสารแล้ว</span>
-                            )}
-                          </div>
-                        ) : isSuperadmin ? (
-                          <span className="text-xs text-purple-600 dark:text-purple-400/80 font-medium">
-                            🔒 อนุมัติโดยเจ้าหน้าที่ประจำแล็บ
-                          </span>
-                        ) : (
-                          <span className="text-xs text-slate-500">
-                            {req.status === 'dispensed' ? 'รับสารแล้ว' : req.status === 'approved' ? '✓ นัดรับสารที่แล็บ' : 'รอเจ้าหน้าที่ดำเนินการ'}
-                          </span>
-                        )}
+                              {req.status === 'approved' && (
+                                <button
+                                  onClick={() => handleDispense(req.id)}
+                                  className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 shadow-sm cursor-pointer"
+                                >
+                                  <PackageCheck size={14} /> จ่ายสารและตัดสต๊อก
+                                </button>
+                              )}
+
+                              {req.status === 'dispensed' && (
+                                <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">✓ จ่ายสารแล้ว</span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-xs text-slate-500">
+                              {req.status === 'dispensed' ? 'รับสารแล้ว' : req.status === 'approved' ? '✓ นัดรับสารที่แล็บ' : 'รออนุมัติ'}
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))

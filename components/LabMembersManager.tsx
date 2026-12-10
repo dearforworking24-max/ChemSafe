@@ -65,7 +65,7 @@ export default function LabMembersManager({ labId, labName, labCode }: LabMember
   const handleOpenModal = () => {
     setEmail('');
     setFullName('');
-    setTempPassword(generateTempPassword(8));
+    setTempPassword(generateTempPassword(10));
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -249,15 +249,22 @@ export default function LabMembersManager({ labId, labName, labCode }: LabMember
                       <span>{member.department || '-'}</span>
                     </td>
                     <td className="px-6 py-3.5">
-                      {member.must_change_password ? (
-                        <span className="bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 px-2.5 py-0.5 rounded-full text-[10px] font-bold">
-                          ⏳ รอล็อกอินตั้งค่าครั้งแรก
-                        </span>
-                      ) : (
-                        <span className="bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 px-2.5 py-0.5 rounded-full text-[10px] font-bold">
-                          ✓ ยืนยันข้อมูลส่วนตัวแล้ว
-                        </span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {member.reset_requested_at && (
+                          <span className="bg-orange-100 dark:bg-orange-950/70 text-orange-800 dark:text-orange-300 border border-orange-300 dark:border-orange-800 px-2.5 py-0.5 rounded-full text-[10px] font-bold animate-pulse">
+                            🔑 ขอรีเซ็ตรหัสผ่านใหม่
+                          </span>
+                        )}
+                        {member.must_change_password ? (
+                          <span className="bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 px-2.5 py-0.5 rounded-full text-[10px] font-bold">
+                            ⏳ รอล็อกอินตั้งค่าครั้งแรก
+                          </span>
+                        ) : (
+                          <span className="bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 px-2.5 py-0.5 rounded-full text-[10px] font-bold">
+                            ✓ ยืนยันข้อมูลส่วนตัวแล้ว
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-6 py-3.5 text-right">
                       <div className="inline-flex items-center gap-2">

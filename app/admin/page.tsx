@@ -3,7 +3,16 @@
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { hybridDB } from '@/lib/supabase';
-import { ChemicalItem, checkCabinetSafety, StorageConflict, RiskLevel, ReactiveGroup } from '@/lib/chemical-engine';
+import {
+  ChemicalItem,
+  checkCabinetSafety,
+  StorageConflict,
+  RiskLevel,
+  ReactiveGroup,
+  getEffectiveMinQuantity,
+  isChemicalLowStock,
+  getChemicalExpiryStatus,
+} from '@/lib/chemical-engine';
 import { Laboratory, UserAccount } from '@/lib/multi-lab-engine';
 import { 
   Beaker, ShieldAlert, Users, Search, Plus, Edit, 
@@ -67,6 +76,7 @@ export default function AdminDashboard() {
     risk_level: 'ความเสี่ยงต่ำ' as RiskLevel,
     reactive_group: 'salt_neutral' as ReactiveGroup,
     quantity: 1000,
+    min_quantity: 500,
     unit: 'ml',
     lab_id: 'lab-org-01',
     storage_location: 'ชั้นวางสารเคมีทั่วไป (General Reagent Shelf)',
@@ -75,6 +85,7 @@ export default function AdminDashboard() {
     molecular_weight: '',
     density: '',
     expire_date: '2029-12-31',
+    lot_no: '',
     storage_rules: '',
     disposal_instructions: ''
   });
@@ -102,7 +113,11 @@ export default function AdminDashboard() {
     if (userSession) {
       try {
         const parsed = JSON.parse(userSession);
-        if (parsed.role === 'staff' || parsed.role === 'superadmin') {
+        if (parsed.role === 'superadmin') {
+          window.location.href = '/superadmin';
+          return;
+        }
+        if (parsed.role === 'staff') {
           setCurrentUser(parsed);
           setIsAuthorized(true);
           let currentLab = hybridDB.getActiveLabId();
@@ -200,6 +215,7 @@ export default function AdminDashboard() {
       risk_level: 'ความเสี่ยงต่ำ',
       reactive_group: 'salt_neutral',
       quantity: 1000,
+      min_quantity: 500,
       unit: 'ml',
       lab_id: activeLabId,
       storage_location: 'ชั้นวางสารเคมีทั่วไป (General Reagent Shelf)',
@@ -208,6 +224,7 @@ export default function AdminDashboard() {
       molecular_weight: '',
       density: '',
       expire_date: '2029-12-31',
+      lot_no: '',
       storage_rules: 'เก็บในที่แห้งและมีอากาศถ่ายเทสะดวก',
       disposal_instructions: 'บำบัดตามขั้นตอนมาตรฐาน'
     });
@@ -225,6 +242,7 @@ export default function AdminDashboard() {
       risk_level: chem.risk_level,
       reactive_group: chem.reactive_group || 'salt_neutral',
       quantity: chem.quantity || 0,
+      min_quantity: getEffectiveMinQuantity(chem),
       unit: chem.unit || 'ml',
       lab_id: chem.lab_id || activeLabId,
       storage_location: chem.storage_location || 'ชั้นวางสารเคมีทั่วไป',
@@ -232,7 +250,8 @@ export default function AdminDashboard() {
       description: chem.description || '',
       molecular_weight: chem.molecular_weight || '',
       density: chem.density || '',
-      expire_date: chem.expire_date || '2029-12-31',
+      expire_date: chem.expire_date || '',
+      lot_no: chem.lot_no || '',
       storage_rules: chem.storage_rules || '',
       disposal_instructions: chem.disposal_instructions || ''
     });
@@ -355,9 +374,19 @@ export default function AdminDashboard() {
     if (filterRisk === 'low') return c.risk_level === 'ความเสี่ยงต่ำ';
     if (filterRisk === 'medium') return c.risk_level === 'ความเสี่ยงปานกลาง';
     if (filterRisk === 'high') return c.risk_level === 'ความเสี่ยงสูง';
-    if (filterRisk === 'low_stock') return (c.quantity || 0) <= 500;
+    if (filterRisk === 'low_stock') return isChemicalLowStock(c);
+    if (filterRisk === 'expiry_alert') {
+      const st = getChemicalExpiryStatus(c.expire_date, 30).status;
+      return st === 'expired' || st === 'expiring_soon';
+    }
     return true;
   });
+
+  const lowStockCount = chemicals.filter(c => isChemicalLowStock(c)).length;
+  const expiryAlertCount = chemicals.filter(c => {
+    const st = getChemicalExpiryStatus(c.expire_date, 30).status;
+    return st === 'expired' || st === 'expiring_soon';
+  }).length;
 
   const activeLab = labs.find(l => l.id === activeLabId);
 
@@ -399,8 +428,6 @@ export default function AdminDashboard() {
       </main>
     );
   }
-
-  const lowStockCount = chemicals.filter(c => (c.quantity || 0) <= 500).length;
 
   return (
     <main className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] p-4 md:p-8 transition-colors">
@@ -491,6 +518,14 @@ export default function AdminDashboard() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              href={`/print/inventory?lab=${activeLabId}`}
+              target="_blank"
+              className="bg-white dark:bg-[#11141c] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs"
+            >
+              <Printer size={15} className="text-[#149b5f]" /> พิมพ์รายงานคลัง A4
+            </Link>
+
             <button
               onClick={handleExportCSV}
               className="bg-white dark:bg-[#11141c] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
@@ -590,18 +625,18 @@ export default function AdminDashboard() {
             </div>
           </Link>
 
-          {/* Card 4: Low Stock Alert */}
+          {/* Card 4: Min Stock & 30-Day Expiry Alert */}
           <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800/90 rounded-2xl p-5 shadow-xs hover:border-orange-500/40 transition-all flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">สารเคมีสต็อกใกล้หมด</p>
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">ต่ำกว่าเกณฑ์ขั้นต่ำ / หมดอายุ</p>
               <div className="flex items-baseline gap-1.5">
-                <span className={`text-3xl font-black font-mono ${lowStockCount > 0 ? 'text-orange-600 dark:text-orange-400' : 'text-slate-900 dark:text-white'}`}>
+                <span className={`text-3xl font-black font-mono ${lowStockCount + expiryAlertCount > 0 ? 'text-orange-600 dark:text-orange-400' : 'text-slate-900 dark:text-white'}`}>
                   {lowStockCount}
                 </span>
-                <span className="text-xs text-slate-500">รายการ</span>
+                <span className="text-xs text-slate-500">รายการสต็อกต่ำ</span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                (คงเหลือ ≤ 500 หน่วย)
+              <p className={`text-[11px] mt-1 font-medium ${expiryAlertCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                {expiryAlertCount > 0 ? `⏰ หมดอายุ/ใกล้หมด (30 วัน): ${expiryAlertCount} รายการ` : '✓ ยังไม่พบขวดใกล้หมดอายุใน 30 วัน'}
               </p>
             </div>
             <div className="w-12 h-12 rounded-2xl bg-orange-50 dark:bg-orange-950/60 border border-orange-200 dark:border-orange-800/50 flex items-center justify-center text-orange-600 dark:text-orange-400 shadow-xs">
@@ -708,7 +743,8 @@ export default function AdminDashboard() {
                     { id: 'low', label: 'ความเสี่ยงต่ำ' },
                     { id: 'medium', label: 'ความเสี่ยงปานกลาง' },
                     { id: 'high', label: 'ความเสี่ยงสูง' },
-                    { id: 'low_stock', label: '⚠️ สต็อกใกล้หมด' }
+                    { id: 'low_stock', label: `⚠️ ต่ำกว่าเกณฑ์ขั้นต่ำ (${lowStockCount})` },
+                    { id: 'expiry_alert', label: `⏰ หมดอายุ / ใกล้หมด 30 วัน (${expiryAlertCount})` },
                   ].map((f) => (
                     <button
                       key={f.id}
@@ -798,13 +834,13 @@ export default function AdminDashboard() {
                       <div>
                         <span className="text-[10px] text-emerald-800 dark:text-emerald-400 font-bold block">คงเหลือในแล็บ:</span>
                         <div className="flex items-baseline gap-1.5">
-                          <span className={`text-base font-black font-mono ${chem.quantity <= 500 ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>
+                          <span className={`text-base font-black font-mono ${isChemicalLowStock(chem) ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>
                             {chem.quantity?.toLocaleString()}
                           </span>
                           <span className="text-xs text-slate-500">{chem.unit}</span>
-                          {chem.quantity <= 500 && (
+                          {isChemicalLowStock(chem) && (
                             <span className="text-[9px] bg-red-100 text-red-600 dark:bg-red-950/80 dark:text-red-400 font-bold px-1.5 py-0.2 rounded border border-red-200">
-                              ใกล้หมด
+                              {chem.quantity === 0 ? 'รอใส่ยอดจริง' : `ต่ำกว่าเกณฑ์ (${getEffectiveMinQuantity(chem)})`}
                             </span>
                           )}
                         </div>
@@ -925,16 +961,19 @@ export default function AdminDashboard() {
                           {/* Quantity with Quick Restock / Deduct Buttons */}
                           <td className="px-5 py-4">
                             <div className="flex flex-col gap-1">
-                              <div className="flex items-center gap-2">
-                                <span className={`font-bold font-mono text-sm ${chem.quantity <= 500 ? 'text-red-600 dark:text-red-400 font-black' : 'text-slate-900 dark:text-white'}`}>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={`font-bold font-mono text-sm ${isChemicalLowStock(chem) ? 'text-red-600 dark:text-red-400 font-black' : 'text-slate-900 dark:text-white'}`}>
                                   {chem.quantity?.toLocaleString()} {chem.unit}
                                 </span>
-                                {chem.quantity <= 500 && (
-                                  <span className="text-[10px] bg-red-100 dark:bg-red-950/80 text-red-600 dark:text-red-400 font-bold px-1.5 py-0.2 rounded border border-red-200 dark:border-red-900">
-                                    ใกล้หมด
+                                {isChemicalLowStock(chem) && (
+                                  <span className="text-[10px] bg-red-100 dark:bg-red-950/80 text-red-600 dark:text-red-400 font-bold px-1.5 py-0.5 rounded border border-red-200 dark:border-red-900">
+                                    {chem.quantity === 0 ? 'รอระบุยอดจริง' : 'ต่ำกว่าเกณฑ์'}
                                   </span>
                                 )}
                               </div>
+                              <span className="text-[10px] text-slate-400 font-mono">
+                                เกณฑ์เตือนขั้นต่ำ: {getEffectiveMinQuantity(chem).toLocaleString()} {chem.unit}
+                              </span>
 
                               {/* Quick Buttons: + เติมของ / - ลดของ */}
                               <div className="flex items-center gap-1.5 pt-0.5">
@@ -957,9 +996,36 @@ export default function AdminDashboard() {
                           </td>
 
                           <td className="px-5 py-4 text-xs">
-                            <span className="bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/40 px-2.5 py-1 rounded-lg inline-block font-medium">
-                              {chem.storage_location || 'ชั้นวางทั่วไป'}
-                            </span>
+                            <div className="space-y-1">
+                              <span className="bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/40 px-2.5 py-1 rounded-lg inline-block font-medium">
+                                {chem.storage_location || 'ชั้นวางทั่วไป'}
+                              </span>
+                              {(() => {
+                                const exp = getChemicalExpiryStatus(chem.expire_date, 30);
+                                if (exp.status === 'expired') {
+                                  return (
+                                    <span className="block w-fit text-[10px] font-bold bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-300 border border-red-300 dark:border-red-800 px-2 py-0.5 rounded-md">
+                                      🔴 {exp.label}
+                                    </span>
+                                  );
+                                }
+                                if (exp.status === 'expiring_soon') {
+                                  return (
+                                    <span className="block w-fit text-[10px] font-bold bg-orange-100 dark:bg-orange-950/80 text-orange-700 dark:text-orange-300 border border-orange-300 dark:border-orange-800 px-2 py-0.5 rounded-md">
+                                      🟠 {exp.label}
+                                    </span>
+                                  );
+                                }
+                                if (exp.status === 'valid') {
+                                  return (
+                                    <span className="block text-[10px] text-slate-400 font-mono">
+                                      หมดอายุ: {exp.label}
+                                    </span>
+                                  );
+                                }
+                                return null;
+                              })()}
+                            </div>
                           </td>
 
                           <td className="px-5 py-4 text-center">
@@ -1181,10 +1247,22 @@ export default function AdminDashboard() {
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">จำนวนคงเหลือ</label>
                     <input
                       type="number"
+                      min={0}
                       required
                       value={formData.quantity}
                       onChange={(e) => setFormData({ ...formData, quantity: Number(e.target.value) })}
                       className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-amber-700 dark:text-amber-400 mb-1">จุดเตือนสต็อกขั้นต่ำ (Min Stock)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={formData.min_quantity}
+                      onChange={(e) => setFormData({ ...formData, min_quantity: Number(e.target.value) })}
+                      className="w-full bg-white dark:bg-[#111] border border-amber-300 dark:border-amber-800 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
                     />
                   </div>
                   <div>
@@ -1198,6 +1276,9 @@ export default function AdminDashboard() {
                       className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
                     />
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">ตู้/ตำแหน่งจัดเก็บ</label>
                     <input
@@ -1207,6 +1288,25 @@ export default function AdminDashboard() {
                       onChange={(e) => setFormData({ ...formData, storage_location: e.target.value })}
                       placeholder="เช่น ตู้เก็บกรด AC-01"
                       className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">วันหมดอายุสารเคมี</label>
+                    <input
+                      type="date"
+                      value={formData.expire_date}
+                      onChange={(e) => setFormData({ ...formData, expire_date: e.target.value })}
+                      className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">เลขล็อต (Lot No.)</label>
+                    <input
+                      type="text"
+                      value={formData.lot_no}
+                      onChange={(e) => setFormData({ ...formData, lot_no: e.target.value })}
+                      placeholder="เช่น LOT-2026-01"
+                      className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                 </div>

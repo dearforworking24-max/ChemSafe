@@ -22,7 +22,7 @@ export default function PrintLabelPage() {
       try {
         const parsed = JSON.parse(userSession);
         const role = parsed.role || 'guest';
-        if (role !== 'staff' && role !== 'superadmin') {
+        if (role !== 'staff') {
           setIsLoading(false);
           return;
         }
@@ -31,7 +31,7 @@ export default function PrintLabelPage() {
         const found = items.find(
           c =>
             (c.id === params.id || c.cas_number === params.id) &&
-            (role === 'superadmin' || (c.lab_id && assignedIds.includes(c.lab_id)))
+            Boolean(c.lab_id && assignedIds.includes(c.lab_id))
         );
         if (found) {
           setChemical(found);

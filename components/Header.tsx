@@ -61,7 +61,7 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
 
       const visibleLabs =
         role === 'superadmin'
-          ? allLabs
+          ? []
           : allLabs.filter(l => assignedIds.includes(l.id));
 
       if (role !== 'superadmin' && visibleLabs.length > 0 && !visibleLabs.some(l => l.id === currentLabId)) {
@@ -177,8 +177,8 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
         {/* Right: Lab Switcher, Theme Toggle, Notification Bell & User Dropdown */}
         <div className="flex items-center gap-2.5">
           
-          {/* Lab Switcher Pill (⇄ สลับห้องแล็บ) for any authenticated member assigned to multiple labs */}
-          {userRole !== 'guest' && labs.length > 1 && (
+          {/* Lab Switcher Pill (⇄ สลับห้องแล็บ) for authenticated lab members ONLY (never shown to Superadmin or Guest) */}
+          {userRole !== 'guest' && userRole !== 'superadmin' && labs.length > 1 && (
             <div className="relative" ref={labDropdownRef}>
               <button
                 onClick={() => setIsLabDropdownOpen(!isLabDropdownOpen)}

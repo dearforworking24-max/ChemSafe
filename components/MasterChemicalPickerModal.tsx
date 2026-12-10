@@ -7,7 +7,7 @@ import {
   MapPin, Calendar, Hash, Package, Droplets, Info, Filter
 } from 'lucide-react';
 import { hybridDB } from '@/lib/supabase';
-import { ChemicalItem } from '@/lib/chemical-engine';
+import { ChemicalItem, getEffectiveMinQuantity } from '@/lib/chemical-engine';
 
 interface MasterChemicalPickerModalProps {
   isOpen: boolean;
@@ -38,6 +38,7 @@ export default function MasterChemicalPickerModal({
 
   // Lab-specific form fields
   const [quantity, setQuantity] = useState<number | ''>(1000);
+  const [minQuantity, setMinQuantity] = useState<number | ''>(500);
   const [unit, setUnit] = useState<string>('ml');
   const [storageLocation, setStorageLocation] = useState<string>('');
   const [shelfCode, setShelfCode] = useState<string>('');
@@ -88,6 +89,7 @@ export default function MasterChemicalPickerModal({
   const handleSelectTemplate = (template: any) => {
     setSelectedTemplate(template);
     setQuantity(template.quantity || 1000);
+    setMinQuantity(getEffectiveMinQuantity(template));
     setUnit(template.unit || 'ml');
     setStorageLocation(template.storage_location || 'ตู้จัดเก็บสารเคมีประจำแล็บ');
     setShelfCode(template.shelf_code || 'SHELF-01');
@@ -106,6 +108,7 @@ export default function MasterChemicalPickerModal({
         ...selectedTemplate,
         lab_id: activeLabId,
         quantity: Number(quantity) || 0,
+        min_quantity: Number(minQuantity) || 100,
         unit,
         storage_location: storageLocation,
         shelf_code: shelfCode,
@@ -368,13 +371,30 @@ export default function MasterChemicalPickerModal({
                   <input
                     type="number"
                     required
-                    min="1"
+                    min="0"
                     value={quantity}
-                    onChange={(e) => setQuantity(Number(e.target.value) || '')}
+                    onChange={(e) => setQuantity(e.target.value === '' ? '' : Number(e.target.value))}
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
                     placeholder="เช่น 2500"
                   />
                   <span className="text-[10px] text-slate-400 mt-1 block">สต็อกนี้จะถูกแยกเป็นของแล็บนี้เท่านั้น ไม่ปนกับแล็บอื่น</span>
+                </div>
+
+                {/* Min Stock Threshold */}
+                <div>
+                  <label className="block text-xs font-bold text-amber-700 dark:text-amber-400 mb-1">
+                    ⚠️ จุดเตือนสต็อกขั้นต่ำ (Min Stock) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    value={minQuantity}
+                    onChange={(e) => setMinQuantity(e.target.value === '' ? '' : Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-amber-300 dark:border-amber-800 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                    placeholder="เช่น 500"
+                  />
+                  <span className="text-[10px] text-slate-400 mt-1 block">แจ้งเตือนทันทีเมื่อคงเหลือต่ำกว่าหรือเท่ากับค่านี้</span>
                 </div>
 
                 {/* Unit */}

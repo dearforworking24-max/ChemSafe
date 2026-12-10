@@ -11,8 +11,12 @@ import {
   SEED_REQUISITIONS,
   SEED_TICKETS,
   hashPassword,
+  verifyPassword,
+  evaluatePasswordStrength,
   UserRole,
   UserStatus,
+  SystemActivityLog,
+  SystemActivityCategory,
   buildStarterChemicalsForLab,
 } from './multi-lab-engine';
 import { ChemicalItem } from './chemical-engine';
@@ -112,8 +116,25 @@ const REQUISITIONS_KEY = 'chemsafe_enterprise_requisitions';
 const USAGE_LOGS_KEY = 'chemsafe_enterprise_usage_logs';
 const ACTIVE_LAB_KEY = 'chemsafe_active_lab_id';
 const TICKETS_KEY = 'chemsafe_enterprise_tickets';
+const SYSTEM_LOGS_KEY = 'chemsafe_enterprise_system_logs';
 const SEED_VERSION_KEY = 'chemsafe_seed_version';
-const CURRENT_SEED_VERSION = '2026-v5-org-templates';
+const CURRENT_SEED_VERSION = '2026-v6-backoffice-pbkdf2';
+
+function getCurrentActor(): { email: string; role: UserRole } {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem('chemSafeUser');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          email: parsed.email || 'system@chemsafe.com',
+          role: (parsed.role || 'superadmin') as UserRole,
+        };
+      }
+    } catch (e) {}
+  }
+  return { email: 'system@chemsafe.com', role: 'superadmin' };
+}
 
 function ensureCleanLocalCatalog(): void {
   if (typeof window === 'undefined' || !isMockDatabaseMode()) return;
@@ -173,10 +194,16 @@ export const hybridDB = {
           const { organization: _org, ...fallbackLab } = newLab;
           const retry = await supabase.from('laboratories').insert([fallbackLab]);
           if (retry.error) throw new Error(retry.error.message);
-          return newLab;
+        } else {
+          throw new Error(error.message);
         }
-        throw new Error(error.message);
       }
+      await this.logSystemActivity({
+        category: 'LAB_MANAGEMENT',
+        action: 'สร้างห้องปฏิบัติการใหม่',
+        organization: newLab.organization,
+        target_label: `${newLab.lab_code} - ${newLab.name_th}`,
+      });
       return newLab;
     }
 
@@ -185,6 +212,12 @@ export const hybridDB = {
     if (typeof window !== 'undefined') {
       localStorage.setItem(LABS_KEY, JSON.stringify(updated));
     }
+    await this.logSystemActivity({
+      category: 'LAB_MANAGEMENT',
+      action: 'สร้างห้องปฏิบัติการใหม่',
+      organization: newLab.organization,
+      target_label: `${newLab.lab_code} - ${newLab.name_th}`,
+    });
     return newLab;
   },
 
@@ -202,7 +235,12 @@ export const hybridDB = {
       if (getDatabaseMode() === 'cloud') {
         const { error } = await supabase.from('chemicals').insert(starterChemicals);
         if (error) {
-          console.error('Supabase starter template chemicals insert error:', error.message);
+          if (error.message.includes('min_quantity')) {
+            const stripped = starterChemicals.map(({ min_quantity: _m, ...rest }: any) => rest);
+            await supabase.from('chemicals').insert(stripped);
+          } else {
+            console.error('Supabase starter template chemicals insert error:', error.message);
+          }
         }
       } else {
         const existingChems = await this.getChemicals();
@@ -257,7 +295,15 @@ export const hybridDB = {
 
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('chemicals').insert(toInsert);
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.message.includes('min_quantity')) {
+          const stripped = toInsert.map(({ min_quantity: _m, ...rest }: any) => rest);
+          const retry = await supabase.from('chemicals').insert(stripped);
+          if (retry.error) throw new Error(retry.error.message);
+        } else {
+          throw new Error(error.message);
+        }
+      }
       return toInsert.length;
     }
 
@@ -442,11 +488,27 @@ export const hybridDB = {
         }));
         await supabase.from('lab_members').insert(members);
       }
+      if (params.role === 'staff') {
+        await this.logSystemActivity({
+          category: 'OWNER_PROVISION',
+          action: 'ออกบัญชีเจ้าของห้องแล็บ (Staff)',
+          organization: newUser.organization,
+          target_label: `${newUser.full_name} (${newUser.email})`,
+        });
+      }
       return { success: true, alreadyExisted: false, user: newUser };
     }
 
     if (typeof window !== 'undefined') {
       localStorage.setItem(USERS_KEY, JSON.stringify([newUser, ...users]));
+    }
+    if (params.role === 'staff') {
+      await this.logSystemActivity({
+        category: 'OWNER_PROVISION',
+        action: 'ออกบัญชีเจ้าของห้องแล็บ (Staff)',
+        organization: newUser.organization,
+        target_label: `${newUser.full_name} (${newUser.email})`,
+      });
     }
     return { success: true, alreadyExisted: false, user: newUser };
   },
@@ -454,22 +516,49 @@ export const hybridDB = {
   async resetUserTempPassword(userId: string, tempPassword: string): Promise<void> {
     const salt = `salt_${Date.now()}`;
     const password_hash = await hashPassword(tempPassword, salt);
+    const users = await this.getUsers();
+    const target = users.find(u => u.id === userId);
 
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase
         .from('users')
-        .update({ password_hash, salt, must_change_password: true })
+        .update({ password_hash, salt, must_change_password: true, reset_requested_at: null })
         .eq('id', userId);
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.message.includes('reset_requested_at')) {
+          const retry = await supabase
+            .from('users')
+            .update({ password_hash, salt, must_change_password: true })
+            .eq('id', userId);
+          if (retry.error) throw new Error(retry.error.message);
+        } else {
+          throw new Error(error.message);
+        }
+      }
+      if (target && target.role === 'staff') {
+        await this.logSystemActivity({
+          category: 'SECURITY_AUTH',
+          action: 'ออกรหัสผ่านชั่วคราวใหม่ให้เจ้าของแล็บ',
+          organization: target.organization,
+          target_label: `${target.full_name} (${target.email})`,
+        });
+      }
       return;
     }
 
-    const users = await this.getUsers();
     const updated = users.map(u =>
-      u.id === userId ? { ...u, password_hash, salt, must_change_password: true } : u
+      u.id === userId ? { ...u, password_hash, salt, must_change_password: true, reset_requested_at: null } : u
     );
     if (typeof window !== 'undefined') {
       localStorage.setItem(USERS_KEY, JSON.stringify(updated));
+    }
+    if (target && target.role === 'staff') {
+      await this.logSystemActivity({
+        category: 'SECURITY_AUTH',
+        action: 'ออกรหัสผ่านชั่วคราวใหม่ให้เจ้าของแล็บ',
+        organization: target.organization,
+        target_label: `${target.full_name} (${target.email})`,
+      });
     }
   },
 
@@ -508,8 +597,7 @@ export const hybridDB = {
     }
 
     const salt = user.salt || 'chemsafe_salt';
-    const hashed = await hashPassword(password, salt);
-    const isExactHash = hashed === user.password_hash;
+    const check = await verifyPassword(password, salt, user.password_hash);
 
     // Legacy mock seed shortcut ONLY allowed in Mock/Demo mode, NEVER in Production Cloud mode
     const isMockSeedShortcut =
@@ -518,14 +606,18 @@ export const hybridDB = {
         (user.password_hash === 'e6c2797f62c7f66a9a7a6c9d74945d81239c0e2a8b273b4e6b5d92131ef23f8b' && password === 'staff123') ||
         (user.password_hash === 'f0c4516353d2d46e2a22f36d1abf3d53e32e8b0e8b273b4e6b5d92131ef23a12' && password === 'student123'));
 
-    if (!isExactHash && !isMockSeedShortcut) {
+    if (!check.valid && !isMockSeedShortcut) {
       return { success: false, message: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' };
     }
 
-    if (isMock && !isExactHash) {
-      user.password_hash = hashed;
-      if (typeof window !== 'undefined') {
-        const updatedUsers = users.map(u => (u.id === user.id ? { ...u, password_hash: hashed, salt } : u));
+    // Transparently upgrade legacy SHA-256 hashes (or mock shortcut) to PBKDF2-100k upon login
+    if (check.needsUpgrade || (isMock && isMockSeedShortcut)) {
+      const upgradedHash = await hashPassword(password, salt);
+      user.password_hash = upgradedHash;
+      if (getDatabaseMode() === 'cloud') {
+        await supabase.from('users').update({ password_hash: upgradedHash, salt }).eq('id', user.id);
+      } else if (typeof window !== 'undefined') {
+        const updatedUsers = users.map(u => (u.id === user.id ? { ...u, password_hash: upgradedHash, salt } : u));
         localStorage.setItem(USERS_KEY, JSON.stringify(updatedUsers));
       }
     }
@@ -590,17 +682,175 @@ export const hybridDB = {
   },
 
   async updateUserStatus(userId: string, newStatus: UserStatus): Promise<void> {
+    const users = await this.getUsers();
+    const target = users.find(u => u.id === userId);
+
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('users').update({ status: newStatus }).eq('id', userId);
       if (error) throw new Error(error.message);
-      return;
+    } else {
+      const updated = users.map(u => (u.id === userId ? { ...u, status: newStatus } : u));
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(USERS_KEY, JSON.stringify(updated));
+      }
+    }
+
+    if (target && target.role === 'staff') {
+      await this.logSystemActivity({
+        category: 'ACCOUNT_STATUS',
+        action: newStatus === 'suspended' ? 'ระงับสิทธิ์บัญชีเจ้าของแล็บ' : 'เปิดใช้งานบัญชีเจ้าของแล็บอีกครั้ง',
+        organization: target.organization,
+        target_label: `${target.full_name} (${target.email})`,
+      });
+    }
+  },
+
+  async changeUserPasswordSecurely(params: {
+    userId: string;
+    email: string;
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{ success: boolean; message?: string }> {
+    if (!params.currentPassword) {
+      return { success: false, message: 'กรุณากรอกรหัสผ่านปัจจุบันเพื่อยืนยันตัวตนก่อนเปลี่ยนรหัสผ่าน' };
+    }
+    if (params.currentPassword === params.newPassword) {
+      return { success: false, message: 'รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสผ่านปัจจุบัน' };
+    }
+    const strength = evaluatePasswordStrength(params.newPassword);
+    if (!strength.valid) {
+      return { success: false, message: strength.errorMessage };
     }
 
     const users = await this.getUsers();
-    const updated = users.map(u => (u.id === userId ? { ...u, status: newStatus } : u));
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(USERS_KEY, JSON.stringify(updated));
+    const target = users.find(
+      u => u.id === params.userId || u.email.toLowerCase() === params.email.trim().toLowerCase()
+    );
+    if (!target) {
+      return { success: false, message: 'ไม่พบบัญชีผู้ใช้ในระบบ' };
     }
+
+    const isMock = isMockDatabaseMode();
+    const salt = target.salt || 'chemsafe_salt';
+    const check = await verifyPassword(params.currentPassword, salt, target.password_hash);
+    const isMockSeedShortcut =
+      isMock &&
+      ((target.password_hash === '8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918' &&
+        params.currentPassword === 'admin123') ||
+        (target.password_hash === 'e6c2797f62c7f66a9a7a6c9d74945d81239c0e2a8b273b4e6b5d92131ef23f8b' &&
+          params.currentPassword === 'staff123') ||
+        (target.password_hash === 'f0c4516353d2d46e2a22f36d1abf3d53e32e8b0e8b273b4e6b5d92131ef23a12' &&
+          params.currentPassword === 'student123'));
+
+    if (!check.valid && !isMockSeedShortcut) {
+      return { success: false, message: 'รหัสผ่านปัจจุบันไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง' };
+    }
+
+    const freshSalt = `salt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const freshHash = await hashPassword(params.newPassword, freshSalt);
+    await this.updateUserProfile(target.id, target.email, {
+      password_hash: freshHash,
+      salt: freshSalt,
+      must_change_password: false,
+      reset_requested_at: null,
+    });
+
+    return { success: true };
+  },
+
+  async completePasswordResetByEmailOtp(
+    email: string,
+    newPassword: string
+  ): Promise<{ success: boolean; message?: string }> {
+    const strength = evaluatePasswordStrength(newPassword);
+    if (!strength.valid) {
+      return { success: false, message: strength.errorMessage };
+    }
+
+    const users = await this.getUsers();
+    const target = users.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
+    if (!target) {
+      return { success: false, message: 'ไม่พบบัญชีอีเมลนี้ในระบบ' };
+    }
+
+    const freshSalt = `salt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const freshHash = await hashPassword(newPassword, freshSalt);
+    await this.updateUserProfile(target.id, target.email, {
+      password_hash: freshHash,
+      salt: freshSalt,
+      must_change_password: false,
+      reset_requested_at: null,
+    });
+
+    if (target.role === 'staff' || target.role === 'superadmin') {
+      await this.logSystemActivity({
+        category: 'SECURITY_AUTH',
+        action: 'รีเซ็ตรหัสผ่านสำเร็จผ่านระบบยืนยัน OTP ทางอีเมล',
+        organization: target.organization,
+        target_label: `${target.full_name} (${target.email})`,
+        actorOverride: { email: target.email, role: target.role },
+      });
+    }
+
+    return { success: true };
+  },
+
+  async requestInAppPasswordReset(
+    email: string,
+    note?: string
+  ): Promise<{ success: boolean; message: string }> {
+    const cleanEmail = email.trim().toLowerCase();
+    const users = await this.getUsers();
+    const target = users.find(u => u.email.toLowerCase() === cleanEmail);
+    if (!target) {
+      return {
+        success: false,
+        message: 'ไม่พบบัญชีอีเมลนี้ในระบบ กรุณาตรวจสอบอีเมลหรือติดต่อผู้ดูแลห้องปฏิบัติการ',
+      };
+    }
+    if (target.role === 'superadmin') {
+      return {
+        success: false,
+        message: 'บัญชีแอดมินระบบส่วนกลาง กรุณาใช้ระบบยืนยันรหัส OTP ทางอีเมลในการรีเซ็ตรหัสผ่าน',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.updateUserProfile(target.id, target.email, {
+      reset_requested_at: nowIso,
+    });
+
+    if (target.role === 'staff') {
+      await this.createTicket({
+        user_id: target.id,
+        user_name: target.full_name,
+        user_email: target.email,
+        user_role: 'staff',
+        category: 'password_reset',
+        subject: `คำขอรีเซ็ตรหัสผ่านเจ้าของห้องแล็บ (${target.organization || target.email})`,
+        message: note?.trim()
+          ? `ผู้ดูแลแล็บส่งคำขอรีเซ็ตรหัสผ่าน: ${note.trim()}`
+          : 'เจ้าของห้องปฏิบัติการแจ้งลืมรหัสผ่าน กรุณากดปุ่ม "รีเซ็ตรหัสชั่วคราว" ในแท็บบัญชีเจ้าของห้องแล็บแล้วส่งรหัสให้ผู้ใช้',
+      });
+      await this.logSystemActivity({
+        category: 'SECURITY_AUTH',
+        action: 'เจ้าของห้องแล็บส่งคำขอรีเซ็ตรหัสผ่านถึงแอดมิน',
+        organization: target.organization,
+        target_label: `${target.full_name} (${target.email})`,
+        actorOverride: { email: target.email, role: 'staff' },
+      });
+      return {
+        success: true,
+        message:
+          'ส่งคำขอรีเซ็ตรหัสผ่านไปยังผู้ดูแลระบบส่วนกลาง (Admin) เรียบร้อยแล้ว แอดมินจะออกรหัสผ่านชั่วคราวใหม่ให้คุณ',
+      };
+    }
+
+    return {
+      success: true,
+      message:
+        'ส่งแจ้งเตือนคำขอรีเซ็ตรหัสผ่านไปยังเจ้าของห้องปฏิบัติการที่คุณสังกัดเรียบร้อยแล้ว เจ้าของแล็บจะเห็นป้ายแจ้งเตือนและออกรหัสชั่วคราวใหม่ให้คุณได้ทันที',
+    };
   },
 
   async updateUserProfile(
@@ -617,14 +867,15 @@ export const hybridDB = {
         | 'password_hash'
         | 'salt'
         | 'must_change_password'
+        | 'reset_requested_at'
       >
     >
   ): Promise<void> {
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('users').update(updates).eq('id', userId);
       if (error) {
-        if (error.message.includes('organization')) {
-          const { organization: _org, ...fallbackUpdates } = updates;
+        if (error.message.includes('organization') || error.message.includes('reset_requested_at')) {
+          const { organization: _org, reset_requested_at: _rr, ...fallbackUpdates } = updates as any;
           if (Object.keys(fallbackUpdates).length > 0) {
             const retry = await supabase.from('users').update(fallbackUpdates).eq('id', userId);
             if (retry.error) throw new Error(retry.error.message);
@@ -705,7 +956,15 @@ export const hybridDB = {
 
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('chemicals').insert([newChem]);
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.message.includes('min_quantity')) {
+          const { min_quantity: _m, ...stripped } = newChem as any;
+          const retry = await supabase.from('chemicals').insert([stripped]);
+          if (retry.error) throw new Error(retry.error.message);
+          return newChem;
+        }
+        throw new Error(error.message);
+      }
       return newChem;
     }
 
@@ -720,7 +979,17 @@ export const hybridDB = {
   async updateChemical(id: string, updates: Partial<ChemicalItem> & { lab_id?: string }): Promise<void> {
     if (getDatabaseMode() === 'cloud') {
       const { error } = await supabase.from('chemicals').update(updates).eq('id', id);
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.message.includes('min_quantity')) {
+          const { min_quantity: _m, ...stripped } = updates as any;
+          if (Object.keys(stripped).length > 0) {
+            const retry = await supabase.from('chemicals').update(stripped).eq('id', id);
+            if (retry.error) throw new Error(retry.error.message);
+          }
+          return;
+        }
+        throw new Error(error.message);
+      }
       return;
     }
 
@@ -1075,7 +1344,93 @@ export const hybridDB = {
   },
 
   // ==========================================
-  // 7. MOCK DATA RESET UTILITY (Test / Demo Only)
+  // 7. BACK-OFFICE SYSTEM ACTIVITY LOGS (Superadmin Only — No Private Lab Stock)
+  // ==========================================
+  async logSystemActivity(params: {
+    category: SystemActivityCategory;
+    action: string;
+    organization?: string;
+    target_label: string;
+    actorOverride?: { email: string; role: UserRole };
+  }): Promise<void> {
+    const actor = params.actorOverride || getCurrentActor();
+    const entry: SystemActivityLog = {
+      id: `syslog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      category: params.category,
+      action: params.action,
+      actor_email: actor.email,
+      actor_role: actor.role,
+      organization: params.organization || '',
+      target_label: params.target_label,
+      created_at: new Date().toISOString(),
+    };
+
+    if (getDatabaseMode() === 'cloud') {
+      try {
+        await supabase.from('system_logs').insert([entry]);
+      } catch (e) {}
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(SYSTEM_LOGS_KEY);
+        const existing: SystemActivityLog[] = raw ? JSON.parse(raw) : [];
+        localStorage.setItem(SYSTEM_LOGS_KEY, JSON.stringify([entry, ...existing].slice(0, 300)));
+      } catch (e) {}
+    }
+  },
+
+  async getSystemLogs(): Promise<SystemActivityLog[]> {
+    if (getDatabaseMode() === 'cloud') {
+      const { data, error } = await supabase
+        .from('system_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (error) {
+        return [];
+      }
+      return data || [];
+    }
+
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem(SYSTEM_LOGS_KEY);
+      if (saved) {
+        try {
+          return JSON.parse(saved);
+        } catch (e) {}
+      }
+      const initialDemoLogs: SystemActivityLog[] = [
+        {
+          id: 'syslog-seed-01',
+          category: 'LAB_MANAGEMENT',
+          action: 'ลงทะเบียนองค์กรและห้องปฏิบัติการเริ่มต้นในระบบ',
+          actor_email: 'superadmin@chemsafe.com',
+          actor_role: 'superadmin',
+          organization: 'มหาวิทยาลัยรังสิต (RSU)',
+          target_label: 'LAB-ORG-01, LAB-ANA-02',
+          created_at: '2026-01-05T09:00:00.000Z',
+        },
+        {
+          id: 'syslog-seed-02',
+          category: 'OWNER_PROVISION',
+          action: 'แต่งตั้งบัญชีเจ้าของห้องปฏิบัติการ (Staff)',
+          actor_email: 'superadmin@chemsafe.com',
+          actor_role: 'superadmin',
+          organization: 'มหาวิทยาลัยรังสิต (RSU)',
+          target_label: 'ดร. สมชาย มุ่งมั่น (staff.somchai@chemsafe.com)',
+          created_at: '2026-01-10T10:30:00.000Z',
+        },
+      ];
+      localStorage.setItem(SYSTEM_LOGS_KEY, JSON.stringify(initialDemoLogs));
+      return initialDemoLogs;
+    }
+    return [];
+  },
+
+  // ==========================================
+  // 8. MOCK DATA RESET UTILITY (Test / Demo Only)
   // ==========================================
   resetMockData(): void {
     if (typeof window === 'undefined' || !isMockDatabaseMode()) return;
@@ -1085,6 +1440,7 @@ export const hybridDB = {
     localStorage.setItem(REQUISITIONS_KEY, JSON.stringify(SEED_REQUISITIONS));
     localStorage.setItem(TICKETS_KEY, JSON.stringify(SEED_TICKETS));
     localStorage.removeItem(USAGE_LOGS_KEY);
+    localStorage.removeItem(SYSTEM_LOGS_KEY);
     localStorage.setItem(ACTIVE_LAB_KEY, SEED_LABS[0].id);
     localStorage.setItem(SEED_VERSION_KEY, CURRENT_SEED_VERSION);
   },

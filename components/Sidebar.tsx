@@ -211,24 +211,24 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 px-3 text-[11px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider mb-1.5">
                 <ChevronDown size={13} />
-                <span>ศูนย์ควบคุมมหาวิทยาลัย (Admin)</span>
+                <span>ระบบหลังบ้านส่วนกลาง (Admin)</span>
               </div>
               <Link href="/superadmin?tab=overview" onClick={onClose} className={navItemClass('/superadmin?tab=overview')}>
                 <span className="flex items-center gap-2.5">
                   <BarChart3 size={16} className="text-purple-500" />
-                  <span>สถิติภาพรวมมหาวิทยาลัย</span>
+                  <span>ภาพรวมระบบ & องค์กร</span>
                 </span>
               </Link>
               <Link href="/superadmin?tab=labs" onClick={onClose} className={navItemClass('/superadmin?tab=labs')}>
                 <span className="flex items-center gap-2.5">
                   <Building2 size={16} className="text-purple-500" />
-                  <span>จัดการห้องปฏิบัติการ</span>
+                  <span>องค์กร & ห้องปฏิบัติการ</span>
                 </span>
               </Link>
               <Link href="/superadmin?tab=users" onClick={onClose} className={navItemClass('/superadmin?tab=users')}>
                 <span className="flex items-center gap-2.5">
                   <Users size={16} className="text-purple-500" />
-                  <span>จัดการผู้ใช้ & แต่งตั้งผู้ดูแลแล็บ</span>
+                  <span>บัญชีเจ้าของห้องแล็บ (Staff)</span>
                 </span>
               </Link>
               <Link href="/superadmin?tab=catalog" onClick={onClose} className={navItemClass('/superadmin?tab=catalog')}>
@@ -237,10 +237,10 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
                   <span>แคตตาล็อกกลาง (Master DB)</span>
                 </span>
               </Link>
-              <Link href="/requisitions" onClick={onClose} className={navItemClass('/requisitions')}>
+              <Link href="/superadmin?tab=logs" onClick={onClose} className={navItemClass('/superadmin?tab=logs')}>
                 <span className="flex items-center gap-2.5">
                   <FileText size={16} className="text-purple-500" />
-                  <span>ตรวจสอบประวัติการเบิกสาร</span>
+                  <span>บันทึกกิจกรรมระบบ (System Log)</span>
                 </span>
               </Link>
               <Link href="/superadmin?tab=support" onClick={onClose} className={navItemClass('/superadmin?tab=support')}>

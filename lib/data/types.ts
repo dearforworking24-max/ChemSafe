@@ -19,6 +19,7 @@ export interface UserAccount {
   phone?: string;
   assigned_lab_ids?: string[];
   must_change_password?: boolean;
+  reset_requested_at?: string | null;
   created_at: string;
 }
 
@@ -71,8 +72,32 @@ export interface RequisitionItem {
   updated_at?: string;
 }
 
-export type TicketCategory = 'chemical_request' | 'safety_hazard' | 'lab_access' | 'system_issue' | 'other';
+export type TicketCategory =
+  | 'chemical_request'
+  | 'safety_hazard'
+  | 'lab_access'
+  | 'system_issue'
+  | 'password_reset'
+  | 'other';
 export type TicketStatus = 'open' | 'in_progress' | 'resolved';
+
+export type SystemActivityCategory =
+  | 'LAB_MANAGEMENT'
+  | 'OWNER_PROVISION'
+  | 'SECURITY_AUTH'
+  | 'ACCOUNT_STATUS'
+  | 'SUPPORT_TICKET';
+
+export interface SystemActivityLog {
+  id: string;
+  category: SystemActivityCategory;
+  action: string;
+  actor_email: string;
+  actor_role: UserRole;
+  organization?: string;
+  target_label: string;
+  created_at: string;
+}
 
 export interface SupportTicket {
   id: string;

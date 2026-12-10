@@ -68,7 +68,7 @@ export const SEED_USERS: UserAccount[] = [
     organization: 'ส่วนกลางระบบ ChemSafe',
     department: 'สำนักบริหารห้องปฏิบัติการและความปลอดภัย',
     phone: '02-999-9999',
-    assigned_lab_ids: ['lab-org-01', 'lab-ana-02', 'lab-bio-03', 'lab-phy-04'],
+    assigned_lab_ids: [],
     created_at: '2026-01-01T00:00:00.000Z'
   },
   {

@@ -42,18 +42,16 @@ export default function SearchPage() {
         setIsLoggedIn(true);
         setUserRole(role);
 
-        const [labsData, items] = await Promise.all([
-          hybridDB.getLabs(),
-          hybridDB.getChemicals()
-        ]);
-
-        // 2. Superadmin sees all labs; Staff & Student strictly see ONLY their assigned lab(s)
+        // 2. Superadmin is strictly Back-Office only (does not view private lab stock -> sees standard reference catalog)
         if (role === 'superadmin') {
-          setLabs(labsData);
-          setChemicals(items);
-          const activeLab = hybridDB.getActiveLabId();
-          setSelectedLabId(activeLab && labsData.some(l => l.id === activeLab) ? activeLab : 'all');
+          setLabs([]);
+          setChemicals(getPublicReferenceChemicals());
+          setSelectedLabId('all');
         } else {
+          const [labsData, items] = await Promise.all([
+            hybridDB.getLabs(),
+            hybridDB.getChemicals()
+          ]);
           const myLabs = labsData.filter(l => assignedIds.includes(l.id));
           const myChems = items.filter(c => c.lab_id && assignedIds.includes(c.lab_id));
           setLabs(myLabs);
@@ -232,7 +230,7 @@ export default function SearchPage() {
                 <ChemicalCard 
                   key={chemical.id} 
                   chemical={chemical} 
-                  isLoggedIn={isLoggedIn}
+                  isLoggedIn={isLoggedIn && userRole !== 'superadmin'}
                   userRole={userRole}
                 />
               ))}

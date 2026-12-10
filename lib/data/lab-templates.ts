@@ -1,4 +1,4 @@
-import { ChemicalItem } from '../chemical-engine';
+import { ChemicalItem, getEffectiveMinQuantity } from '../chemical-engine';
 import { LabTemplate } from './types';
 import { BIG_CHEMICAL_CATALOG } from './seed-chemicals';
 
@@ -115,6 +115,7 @@ export function getTemplateChemicals(templateId?: string): ChemicalItem[] {
       risk_level: item.risk_level,
       reactive_group: item.reactive_group,
       quantity: 0,
+      min_quantity: getEffectiveMinQuantity(item),
       unit: item.unit,
       storage_location: item.storage_location,
       shelf_code: item.shelf_code,
@@ -154,6 +155,7 @@ export function buildStarterChemicalsForLab(
       risk_level: item.risk_level,
       reactive_group: item.reactive_group,
       quantity: 0,
+      min_quantity: getEffectiveMinQuantity(item),
       unit: item.unit,
       storage_location: item.storage_location || 'ตู้จัดเก็บมาตรฐานตามหมวดหมู่ GHS',
       shelf_code: item.shelf_code || `SHELF-${String(idx + 1).padStart(2, '0')}`,
