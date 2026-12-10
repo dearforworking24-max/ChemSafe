@@ -1,8 +1,13 @@
 "use client";
 
-import { useState } from 'react';
-import { Package, X, ShieldAlert, AlertTriangle, Info, Droplets, Wind, BookOpen, FileText, Printer, ExternalLink, CheckCircle, HeartPulse, Trash2, Shield } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Package, X, ShieldAlert, Info, BookOpen, FileText, Printer, ExternalLink, CheckCircle, HeartPulse, Trash2, Shield } from 'lucide-react';
 import Link from 'next/link';
+import {
+  getChemicalStructureUrls,
+  sanitizeChemicalNameForPubChem,
+  isChemicalLowStock,
+} from '@/lib/chemical-engine';
 
 export default function ChemicalCard({ 
   chemical, 
@@ -14,10 +19,9 @@ export default function ChemicalCard({
   userRole?: string 
 }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [imgError, setImgError] = useState(false);
 
-  // Check if caller or localStorage role is staff/superadmin
-  const isStaffMember = userRole === 'staff' || userRole === 'superadmin';
+  // Only actual Lab Staff of that lab can print bottle labels
+  const isStaffMember = userRole === 'staff';
 
   const nameTH = chemical.nameTH || chemical.name_th;
   const nameEN = chemical.nameEN || chemical.name_en || '';
@@ -29,33 +33,23 @@ export default function ChemicalCard({
   const description = chemical.description || '';
   const storageLocation = chemical.storageLocation || chemical.storage_location || 'ชั้นวางสารเคมีทั่วไป';
 
-  const cleanName = (nameEN || '')
-    .replace(/\s*\d+([\.,]\d+)?\s*%/g, '')
-    .replace(/\s*\([^)]*\)/g, '')
-    .replace(/\s*(AR Grade|HPLC Grade|USP Grade|Primary Standard|Self-Indicating|Pentahydrate|Dihydrate|Anhydrous|Grade)/gi, '')
-    .trim();
+  const cleanName = sanitizeChemicalNameForPubChem(nameEN);
+  const candidateUrls = useMemo(
+    () => getChemicalStructureUrls(chemical),
+    [chemical.id, chemical.cas_number, chemical.cas, chemical.name_en, chemical.image_url]
+  );
 
-  const hasValidCas = cas && cas !== '-' && /^\d+-\d+-\d+$/.test(cas.trim());
+  const [urlIndex, setUrlIndex] = useState(0);
 
-  // Waterfall: 1. Custom image -> 2. Cactus by CAS -> 3. PubChem by clean name
-  const getInitialImageUrl = () => {
-    if (chemical.image_url) return chemical.image_url;
-    if (hasValidCas) return `https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(cas.trim())}/image`;
-    if (cleanName) return `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(cleanName)}/PNG`;
-    return '';
-  };
+  useEffect(() => {
+    setUrlIndex(0);
+  }, [candidateUrls]);
 
-  const [currentImgUrl, setCurrentImgUrl] = useState(getInitialImageUrl());
-  const [triedFallback, setTriedFallback] = useState(false);
-  const [allFailed, setAllFailed] = useState(!getInitialImageUrl());
+  const currentImgUrl = candidateUrls[urlIndex] || '';
+  const allFailed = urlIndex >= candidateUrls.length || !currentImgUrl;
 
   const handleImageError = () => {
-    if (!triedFallback && cleanName && currentImgUrl.includes('cactus.nci.nih.gov')) {
-      setTriedFallback(true);
-      setCurrentImgUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(cleanName)}/PNG`);
-    } else {
-      setAllFailed(true);
-    }
+    setUrlIndex(prev => prev + 1);
   };
 
   const getSafetyAdvice = (risk: string) => {
@@ -85,12 +79,30 @@ export default function ChemicalCard({
         className="bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 hover:border-emerald-500/60 dark:hover:border-emerald-500/50 hover:shadow-lg dark:hover:shadow-[0_0_20px_rgba(16,185,129,0.12)] transition-all cursor-pointer flex flex-col justify-between h-full group"
       >
         <div>
-          <div className="flex justify-between items-start mb-4">
-            <div>
-              <h3 className="text-xl font-bold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">{nameTH}</h3>
-              <p className="text-sm text-slate-500 dark:text-slate-400">{nameEN}</p>
+          <div className="flex justify-between items-start gap-3 mb-4">
+            <div className="flex items-start gap-3 min-w-0">
+              {/* Crisp White 2D Molecular Thumbnail Plate (High Contrast in both Light & Dark themes) */}
+              <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 dark:border-slate-700 p-1.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+                {!allFailed && currentImgUrl ? (
+                  <img
+                    src={currentImgUrl}
+                    alt={cleanName || nameEN}
+                    onError={handleImageError}
+                    loading="lazy"
+                    className="w-full h-full object-contain mix-blend-multiply"
+                  />
+                ) : (
+                  <span className="text-[11px] font-black font-mono text-emerald-700 text-center leading-tight px-0.5 break-all">
+                    {formula || '2D'}
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors leading-snug">{nameTH}</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{nameEN}</p>
+              </div>
             </div>
-            <div className={`px-2.5 py-1 rounded-md text-xs border whitespace-nowrap ml-2 font-semibold ${
+            <div className={`px-2.5 py-1 rounded-md text-xs border whitespace-nowrap shrink-0 font-semibold ${
               riskLevel === 'ความเสี่ยงสูง' ? 'bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50' : 
               riskLevel === 'ความเสี่ยงปานกลาง' ? 'bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-900/50' :
               'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900/50'
@@ -117,7 +129,7 @@ export default function ChemicalCard({
                 <span className="text-xs font-medium">สต๊อกคงเหลือในแล็บ:</span>
               </div>
               <div className="text-right">
-                <span className={`font-bold font-mono text-base ${quantity <= 500 ? 'text-red-500 dark:text-red-400' : 'text-slate-800 dark:text-slate-200'}`}>
+                <span className={`font-bold font-mono text-base ${isChemicalLowStock(chemical) ? 'text-red-500 dark:text-red-400' : 'text-slate-800 dark:text-slate-200'}`}>
                   {quantity} <span className="text-xs font-normal text-slate-400 ml-1">{unit}</span>
                 </span>
               </div>
@@ -148,30 +160,31 @@ export default function ChemicalCard({
                 <X size={20} />
               </button>
               
-              <div className="w-56 h-56 bg-white dark:bg-[#0c0f17] rounded-3xl mb-6 p-4 flex items-center justify-center shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+              {/* Always keep white scientific canvas plate (#ffffff) so 2D black/colored bond lines NEVER blend into Dark Mode */}
+              <div className="w-56 h-56 bg-white rounded-3xl mb-6 p-4 flex items-center justify-center shadow-md border-2 border-slate-200 dark:border-slate-700 overflow-hidden">
                 {!allFailed && currentImgUrl ? (
                   <img 
                     src={currentImgUrl} 
                     alt={cleanName || nameEN} 
                     onError={handleImageError}
-                    className="w-full h-full object-contain filter contrast-125 transition-all duration-300"
+                    className="w-full h-full object-contain mix-blend-multiply transition-all duration-300"
                   />
                 ) : (
-                  <div className="w-full h-full rounded-2xl bg-gradient-to-br from-emerald-50/80 to-teal-50/80 dark:from-emerald-950/30 dark:to-slate-900 border border-emerald-200/60 dark:border-emerald-800/40 p-3.5 flex flex-col items-center justify-between text-center relative overflow-hidden">
-                    <div className="w-full flex justify-between items-center text-[10px] text-emerald-700 dark:text-emerald-400 font-bold uppercase tracking-wider">
-                      <span>Formula Card</span>
+                  <div className="w-full h-full rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 p-3.5 flex flex-col items-center justify-between text-center relative overflow-hidden">
+                    <div className="w-full flex justify-between items-center text-[10px] text-emerald-800 font-bold uppercase tracking-wider">
+                      <span>Biomolecule / Formula</span>
                       <span>{cas !== '-' ? `CAS: ${cas}` : ''}</span>
                     </div>
                     <div className="my-auto py-1">
-                      <div className="text-2xl font-black font-mono tracking-tight text-emerald-600 dark:text-emerald-400 mb-0.5">
+                      <div className="text-2xl font-black font-mono tracking-tight text-emerald-700 mb-0.5">
                         {formula || 'N/A'}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 max-w-[170px]">
+                      <div className="text-[11px] text-slate-600 line-clamp-2 max-w-[170px]">
                         {cleanName || nameTH}
                       </div>
                     </div>
-                    <div className="w-full pt-1 border-t border-emerald-200/50 dark:border-emerald-800/40 text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1 font-medium">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block animate-pulse"></span>
+                    <div className="w-full pt-1 border-t border-emerald-200 text-[10px] text-slate-600 flex items-center justify-center gap-1 font-medium">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 inline-block"></span>
                       {chemical.molecular_weight ? `MW: ${chemical.molecular_weight}` : 'โครงสร้างโมเลกุลมาตรฐาน'}
                     </div>
                   </div>

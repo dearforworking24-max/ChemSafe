@@ -12,6 +12,7 @@ import { useTheme } from '@/components/ThemeProvider';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import ProfileModal from '@/components/ProfileModal';
+import UserAvatar from '@/components/UserAvatar';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -25,6 +26,8 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
   const [userRole, setUserRole] = useState<UserRole>('guest');
   const [userName, setUserName] = useState<string>('');
   const [userEmail, setUserEmail] = useState<string>('');
+  const [userAvatar, setUserAvatar] = useState<string>('');
+  const [openIncidentCount, setOpenIncidentCount] = useState<number>(0);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isLabDropdownOpen, setIsLabDropdownOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -54,6 +57,7 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
       setUserRole(role);
       setUserName(parsed.full_name || parsed.email);
       setUserEmail(parsed.email || '');
+      setUserAvatar(parsed.avatar_url || '');
 
       const allLabs = await hybridDB.getLabs();
       let currentLabId = hybridDB.getActiveLabId();
@@ -75,9 +79,14 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
 
       // Fetch notifications
       if (role === 'staff') {
-        const reqs = await hybridDB.getRequisitions();
+        const [reqs, incidents] = await Promise.all([
+          hybridDB.getRequisitions(),
+          hybridDB.getIncidentReports(),
+        ]);
         const pending = reqs.filter(r => assignedIds.includes(r.lab_id) && r.status === 'pending').length;
-        setPendingNotificationCount(pending);
+        const openInc = incidents.filter(i => assignedIds.includes(i.lab_id) && i.status !== 'resolved').length;
+        setOpenIncidentCount(openInc);
+        setPendingNotificationCount(pending + openInc);
       } else if (role === 'superadmin') {
         const tickets = await hybridDB.getTickets();
         const open = tickets.filter((t: any) => t.status === 'open').length;
@@ -105,8 +114,10 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('chemsafe:profile-updated', loadUserData);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('chemsafe:profile-updated', loadUserData);
     };
   }, []);
 
@@ -239,11 +250,19 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
           {/* Notification Bell (Horpark 🔔 with red badge) */}
           {userRole !== 'guest' && (
             <Link
-              href={userRole === 'staff' ? '/requisitions' : userRole === 'superadmin' ? '/superadmin?tab=support' : '/requisitions'}
+              href={
+                userRole === 'staff'
+                  ? openIncidentCount > 0
+                    ? '/admin?tab=incidents'
+                    : '/requisitions'
+                  : userRole === 'superadmin'
+                  ? '/superadmin?tab=support'
+                  : '/requisitions'
+              }
               className="relative p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11141c] text-slate-700 dark:text-slate-300 hover:text-emerald-600 hover:border-emerald-300 dark:hover:border-slate-700 transition-all flex items-center justify-center shadow-xs"
               title={
                 userRole === 'staff' 
-                  ? `มีคำขอเบิกสารรอดำเนินการ ${pendingNotificationCount} รายการ`
+                  ? `แจ้งเตือนรอดำเนินการ ${pendingNotificationCount} รายการ`
                   : userRole === 'superadmin' 
                   ? `มีคำร้อง Helpdesk รอตอบ ${pendingNotificationCount} รายการ`
                   : `รายการเบิกสารที่ได้รับการอนุมัติ ${pendingNotificationCount} รายการ`
@@ -265,9 +284,15 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
                 onClick={() => setIsDropdownOpen(!isDropdownOpen)}
                 className="flex items-center gap-2.5 bg-white dark:bg-[#11141c] hover:bg-slate-50 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 px-3 py-1.5 rounded-2xl text-xs transition-all shadow-xs cursor-pointer group"
               >
-                <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white font-bold text-xs shrink-0 shadow-xs">
-                  {userName.charAt(0) || 'U'}
-                </div>
+                <UserAvatar
+                  avatarUrl={userAvatar}
+                  fullName={userName}
+                  email={userEmail}
+                  role={userRole}
+                  sizeClass="w-7 h-7"
+                  textClass="text-xs"
+                  roundedClass="rounded-xl"
+                />
                 <div className="hidden sm:block text-left">
                   <p className="text-slate-800 dark:text-slate-200 font-bold leading-tight max-w-[120px] truncate">{userName}</p>
                   <p className="text-[10px] text-slate-400 leading-tight capitalize">{userRole}</p>
@@ -355,6 +380,7 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
         onClose={() => setIsProfileModalOpen(false)}
         onProfileUpdated={(updated) => {
           setUserName(updated.full_name || updated.email);
+          setUserAvatar(updated.avatar_url || '');
         }}
       />
     </>

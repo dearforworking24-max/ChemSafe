@@ -1,7 +1,7 @@
 -- ====================================================================
 -- ChemSafe Clean Production Database Schema for Supabase (PostgreSQL)
 -- Pure Production Setup: ZERO Mock Labs, ZERO Fake Inventory, ZERO Demo Users
--- Aligned 100% with the 7 Active Tables, Closed Provisioning & 4-Tier RBAC
+-- Aligned 100% with the 9 Active Tables, Closed Provisioning & 4-Tier RBAC
 -- ====================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -58,6 +58,12 @@ CREATE TABLE users (
   organization TEXT,
   department TEXT,
   phone TEXT,
+  avatar_url TEXT,
+  position_title TEXT,
+  emergency_contact TEXT,
+  medical_allergy_note TEXT,
+  line_user_id TEXT,
+  line_notify_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   assigned_lab_ids TEXT[] DEFAULT ARRAY[]::TEXT[],
   must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
   reset_requested_at TIMESTAMPTZ,
@@ -226,6 +232,34 @@ CREATE TABLE system_logs (
 ALTER TABLE system_logs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Allow read system_logs" ON system_logs FOR SELECT TO anon USING (true);
 CREATE POLICY "Allow append system_logs" ON system_logs FOR INSERT TO anon WITH CHECK (true);
+
+-- ====================================================================
+-- 9. INCIDENT_REPORTS TABLE (รายงานอุบัติเหตุและสารเคมีรั่วไหลประจำห้องปฏิบัติการ)
+-- ====================================================================
+CREATE TABLE incident_reports (
+  id TEXT PRIMARY KEY,
+  incident_no TEXT NOT NULL UNIQUE,
+  lab_id TEXT REFERENCES laboratories(id) ON DELETE CASCADE,
+  lab_name TEXT,
+  reporter_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reporter_name TEXT NOT NULL,
+  reporter_email TEXT NOT NULL,
+  incident_type TEXT NOT NULL CHECK (incident_type IN ('spill', 'exposure', 'fire_fume', 'broken_container', 'equipment_fault', 'other')),
+  severity TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high', 'critical')),
+  chemical_name TEXT,
+  location_detail TEXT NOT NULL,
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'investigating', 'resolved')),
+  resolution_note TEXT,
+  resolved_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  resolved_at TIMESTAMPTZ
+);
+
+CREATE INDEX idx_incident_reports_lab_id ON incident_reports(lab_id);
+
+ALTER TABLE incident_reports ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Allow client access incident_reports" ON incident_reports FOR ALL TO anon USING (true) WITH CHECK (true);
 
 -- ====================================================================
 -- INITIAL PRODUCTION BOOTSTRAP ACCOUNT (1 SUPERADMIN ONLY — NO MOCK DATA)

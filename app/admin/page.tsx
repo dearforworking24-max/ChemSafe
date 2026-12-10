@@ -17,13 +17,14 @@ import { Laboratory, UserAccount } from '@/lib/multi-lab-engine';
 import { 
   Beaker, ShieldAlert, Users, Search, Plus, Edit, 
   Trash2, X, Save, Loader2, AlertCircle, Printer, Download, AlertTriangle, ShieldCheck, Building, FileSpreadsheet,
-  Clock, TrendingDown, PackageCheck, Layers, Package, Sparkles
+  Clock, TrendingDown, PackageCheck, Layers, Package, Sparkles, AlertOctagon, Recycle
 } from 'lucide-react';
 import Link from 'next/link'; 
 import UsageLogTable from '@/components/UsageLogTable';
 import MasterChemicalPickerModal from '@/components/MasterChemicalPickerModal';
 import LabMembersManager from '@/components/LabMembersManager';
 import LabTemplateWizardModal from '@/components/LabTemplateWizardModal';
+import LabIncidentsManager from '@/components/LabIncidentsManager';
 
 export default function AdminDashboard() {
   const router = useRouter();
@@ -40,10 +41,17 @@ export default function AdminDashboard() {
   const [chemicals, setChemicals] = useState<any[]>([]);
   const [cabinetConflicts, setCabinetConflicts] = useState<StorageConflict[]>([]);
   const [pendingReqCount, setPendingReqCount] = useState<number>(0);
+  const [openIncidentCount, setOpenIncidentCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
   
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<'inventory' | 'conflicts' | 'logs' | 'members'>('inventory');
+  const [activeTab, setActiveTab] = useState<'inventory' | 'conflicts' | 'logs' | 'members' | 'incidents'>('inventory');
+
+  // Chemical Waste Disposal Modal (ตัดจำหน่าย / ส่งกำจัดของเสียสารเคมี)
+  const [selectedChemForDisposal, setSelectedChemForDisposal] = useState<any>(null);
+  const [disposalReason, setDisposalReason] = useState<string>('หมดอายุเสื่อมสภาพ (Expired)');
+  const [disposalNote, setDisposalNote] = useState<string>('');
+  const [isDisposing, setIsDisposing] = useState<boolean>(false);
 
   // Quick Stock Adjustment Modal (เติมของ / ลดของ - Staff Quick Action)
   const [isStockModalOpen, setIsStockModalOpen] = useState(false);
@@ -90,16 +98,22 @@ export default function AdminDashboard() {
     disposal_instructions: ''
   });
 
-  // Sync activeTab with URL ?tab=conflicts|logs|members query parameter from Sidebar
+  // Sync activeTab with URL ?tab=conflicts|logs|members|incidents query parameter from Sidebar
   useEffect(() => {
-    if (tabParam === 'conflicts' || tabParam === 'logs' || tabParam === 'members' || tabParam === 'inventory') {
+    if (
+      tabParam === 'conflicts' ||
+      tabParam === 'logs' ||
+      tabParam === 'members' ||
+      tabParam === 'incidents' ||
+      tabParam === 'inventory'
+    ) {
       setActiveTab(tabParam);
     } else {
       setActiveTab('inventory');
     }
   }, [tabParam]);
 
-  const handleSwitchTab = (tab: 'inventory' | 'conflicts' | 'logs' | 'members') => {
+  const handleSwitchTab = (tab: 'inventory' | 'conflicts' | 'logs' | 'members' | 'incidents') => {
     setActiveTab(tab);
     if (tab === 'inventory') {
       router.push('/admin');
@@ -177,10 +191,11 @@ export default function AdminDashboard() {
   const loadLabAndChemicals = async (labId: string, userOverride?: any) => {
     setIsLoading(true);
     const activeUser = userOverride || currentUser;
-    const [labsData, items, reqs] = await Promise.all([
+    const [labsData, items, reqs, incidents] = await Promise.all([
       hybridDB.getLabs(),
       hybridDB.getChemicals(labId),
-      hybridDB.getRequisitions(labId)
+      hybridDB.getRequisitions(labId),
+      hybridDB.getIncidentReports(labId),
     ]);
     setAllSystemLabs(labsData);
 
@@ -191,6 +206,7 @@ export default function AdminDashboard() {
     setLabs(permittedLabs);
     setChemicals(items);
     setPendingReqCount(reqs.filter(r => r.status === 'pending').length);
+    setOpenIncidentCount(incidents.filter(i => i.status !== 'resolved').length);
     
     // Check Storage Incompatibilities in this Lab
     const conflicts = checkCabinetSafety(items);
@@ -334,6 +350,38 @@ export default function AdminDashboard() {
       alert(err.message || 'ปรับปรุงสต็อกไม่สำเร็จ');
     } finally {
       setIsSubmittingStock(false);
+    }
+  };
+
+  const handleOpenDisposal = (chem: any) => {
+    const exp = getChemicalExpiryStatus(chem.expire_date, 30);
+    setSelectedChemForDisposal(chem);
+    setDisposalReason(
+      exp.status === 'expired'
+        ? 'หมดอายุเสื่อมสภาพ (Expired)'
+        : 'เสื่อมสภาพ / ปนเปื้อน (Contaminated)'
+    );
+    setDisposalNote('');
+  };
+
+  const handleConfirmDisposal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedChemForDisposal) return;
+    setIsDisposing(true);
+    try {
+      await hybridDB.disposeChemical(
+        selectedChemForDisposal.id,
+        disposalReason,
+        disposalNote,
+        currentUser?.email || 'ผู้ดูแลห้องปฏิบัติการ',
+        activeLabId
+      );
+      setSelectedChemForDisposal(null);
+      await loadLabAndChemicals(activeLabId);
+    } catch (err: any) {
+      alert(err?.message || 'ตัดจำหน่ายสารเคมีไม่สำเร็จ');
+    } finally {
+      setIsDisposing(false);
     }
   };
 
@@ -692,6 +740,21 @@ export default function AdminDashboard() {
           >
             <Users size={16} /> สมาชิกในแล็บ & ออกรหัส
           </button>
+          <button
+            onClick={() => handleSwitchTab('incidents')}
+            className={`px-5 py-2.5 rounded-xl text-xs md:text-sm font-bold transition-all flex items-center gap-2 cursor-pointer ${
+              activeTab === 'incidents' 
+                ? 'bg-rose-600 text-white shadow-sm' 
+                : 'bg-white dark:bg-[#11141c] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
+            }`}
+          >
+            <AlertOctagon size={16} /> รายงานอุบัติเหตุในแล็บ
+            {openIncidentCount > 0 && (
+              <span className="bg-red-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full ml-0.5 animate-pulse">
+                {openIncidentCount}
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Tab 1: Chemical Inventory (Horpark Filter Bar & Table) */}
@@ -873,6 +936,15 @@ export default function AdminDashboard() {
                       </Link>
 
                       <div className="flex items-center gap-1.5">
+                        {chem.quantity > 0 && (
+                          <button
+                            onClick={() => handleOpenDisposal(chem)}
+                            className="px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 border border-rose-200 dark:border-rose-900/60 rounded-lg transition-colors font-bold flex items-center gap-1 cursor-pointer"
+                            title="ตัดจำหน่ายและส่งกำจัดของเสียเคมี"
+                          >
+                            <Recycle size={13} /> ตัดจำหน่าย
+                          </button>
+                        )}
                         <button
                           onClick={() => handleOpenEdit(chem)}
                           className="px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors font-medium flex items-center gap-1 cursor-pointer"
@@ -975,8 +1047,8 @@ export default function AdminDashboard() {
                                 เกณฑ์เตือนขั้นต่ำ: {getEffectiveMinQuantity(chem).toLocaleString()} {chem.unit}
                               </span>
 
-                              {/* Quick Buttons: + เติมของ / - ลดของ */}
-                              <div className="flex items-center gap-1.5 pt-0.5">
+                              {/* Quick Buttons: + เติมของ / - ลดของ / ตัดจำหน่าย */}
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                                 <button
                                   onClick={() => handleOpenStockAdjust(chem, 'restock')}
                                   className="text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/70 hover:bg-emerald-100 dark:hover:bg-emerald-900 text-[#149b5f] dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 px-2 py-0.5 rounded-md transition-all cursor-pointer"
@@ -991,6 +1063,15 @@ export default function AdminDashboard() {
                                 >
                                   - ตัด
                                 </button>
+                                {chem.quantity > 0 && (
+                                  <button
+                                    onClick={() => handleOpenDisposal(chem)}
+                                    className="text-[10px] font-bold bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70 px-2 py-0.5 rounded-md transition-all cursor-pointer"
+                                    title="ตัดจำหน่ายของเสียสารเคมีตามมาตรฐาน GHS"
+                                  >
+                                    🗑️ ตัดจำหน่าย
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -1135,6 +1216,122 @@ export default function AdminDashboard() {
             labName={activeLab?.name_th || ''}
             labCode={activeLab?.lab_code || ''}
           />
+        )}
+
+        {/* Tab 5: Lab Incident & Spill Reports */}
+        {activeTab === 'incidents' && (
+          <LabIncidentsManager
+            labId={activeLabId}
+            labName={activeLab?.name_th || ''}
+            labCode={activeLab?.lab_code || ''}
+            currentUser={currentUser}
+            onChanged={() => loadLabAndChemicals(activeLabId)}
+          />
+        )}
+
+        {/* MODAL: Chemical Waste Disposal (ตัดจำหน่าย / ส่งกำจัดของเสียสารเคมี) */}
+        {selectedChemForDisposal && (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-[#0b0d13] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 md:p-7 max-w-lg w-full shadow-2xl space-y-4 animate-in zoom-in-95 duration-200">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800">
+                    <Recycle size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-base md:text-lg font-bold text-slate-900 dark:text-white">
+                      ตัดจำหน่าย / ส่งกำจัดของเสียสารเคมี
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {selectedChemForDisposal.name_th} ({selectedChemForDisposal.formula})
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedChemForDisposal(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-900/60 rounded-2xl p-3.5 text-xs space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 dark:text-slate-300 font-medium">
+                    ปริมาณที่จะถูกตัดจำหน่ายเป็น 0:
+                  </span>
+                  <span className="font-mono font-black text-rose-600 dark:text-rose-400 text-sm">
+                    {selectedChemForDisposal.quantity?.toLocaleString()} {selectedChemForDisposal.unit}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-rose-200/70 dark:border-rose-900/50 space-y-1">
+                  <p className="font-bold text-rose-800 dark:text-rose-300">
+                    ⚠️ ข้อกำหนดการกำจัดของเสียมาตรฐาน GHS:
+                  </p>
+                  <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {selectedChemForDisposal.disposal_instructions ||
+                      'ห้ามเทลงท่อระบายน้ำสาธารณะ ให้รวบรวมใส่ถังของเสียอันตรายแยกตามประเภทสารเคมีเพื่อส่งกำจัดโดยบริษัทที่ได้รับอนุญาต'}
+                  </p>
+                  {Array.isArray(selectedChemForDisposal.ppe) && selectedChemForDisposal.ppe.length > 0 && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
+                      <strong>อุปกรณ์ PPE ที่ต้องสวมขณะเคลื่อนย้าย:</strong>{' '}
+                      {selectedChemForDisposal.ppe.join(', ')}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <form onSubmit={handleConfirmDisposal} className="space-y-3.5 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    สาเหตุการตัดจำหน่าย *
+                  </label>
+                  <select
+                    value={disposalReason}
+                    onChange={e => setDisposalReason(e.target.value)}
+                    className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-rose-500"
+                  >
+                    <option value="หมดอายุเสื่อมสภาพ (Expired)">หมดอายุเสื่อมสภาพ (Expired)</option>
+                    <option value="เสื่อมสภาพ / ปนเปื้อน (Contaminated)">เสื่อมสภาพ / ปนเปื้อน (Contaminated)</option>
+                    <option value="ภาชนะบรรจุชำรุด / รั่วซึม (Damaged Container)">ภาชนะบรรจุชำรุด / รั่วซึม (Damaged Container)</option>
+                    <option value="ส่งกำจัดของเสียอันตรายประจำรอบ (Scheduled Disposal)">ส่งกำจัดของเสียอันตรายประจำรอบ (Scheduled Disposal)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    รหัสถังของเสีย / หมายเหตุการส่งกำจัด (บันทึกใน Audit Trail)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="เช่น ถังของเสียกรดอนินทรีย์ HW-ACID-01 ส่งบริษัทกำจัดของเสีย"
+                    value={disposalNote}
+                    onChange={e => setDisposalNote(e.target.value)}
+                    className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-rose-500"
+                  />
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedChemForDisposal(null)}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isDisposing}
+                    className="bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-bold px-5 py-2.5 rounded-xl flex items-center gap-1.5 shadow-md shadow-rose-600/25 cursor-pointer"
+                  >
+                    {isDisposing ? <Loader2 size={15} className="animate-spin" /> : <Recycle size={15} />}
+                    ยืนยันตัดจำหน่ายและบันทึก Audit Trail
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
 
         {/* Modal: Add / Edit Chemical */}

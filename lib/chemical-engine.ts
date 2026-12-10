@@ -110,6 +110,114 @@ export function getChemicalExpiryStatus(
   return { status: 'valid', daysLeft, label: expireDate };
 }
 
+// Verified canonical PubChem compound names mapped by CAS Number for 100% reliable 2D depiction
+const CAS_TO_PUBCHEM_COMPOUND: Record<string, string | null> = {
+  '7664-93-9': 'Sulfuric acid',
+  '64-17-5': 'Ethanol',
+  '67-64-1': 'Acetone',
+  '75-09-2': 'Dichloromethane',
+  '110-54-3': 'Hexane',
+  '109-99-9': 'Tetrahydrofuran',
+  '64-19-7': 'Acetic acid',
+  '141-78-6': 'Ethyl acetate',
+  '7647-01-0': 'Hydrochloric acid',
+  '1310-73-2': 'Sodium hydroxide',
+  '877-24-7': 'Potassium hydrogen phthalate',
+  '7761-88-8': 'Silver nitrate',
+  '7722-64-7': 'Potassium permanganate',
+  '77-09-8': 'Phenolphthalein',
+  '151-50-8': 'Potassium cyanide',
+  '151-21-3': 'Sodium dodecyl sulfate',
+  '7722-84-1': 'Hydrogen peroxide',
+  '77-86-1': 'Tromethamine',
+  '7440-23-5': 'Sodium',
+  '7758-99-8': 'Copper(II) sulfate pentahydrate',
+  '7697-37-2': 'Nitric acid',
+  '108-95-2': 'Phenol',
+  '67-68-5': 'Dimethyl sulfoxide',
+  '68-12-2': 'N,N-Dimethylformamide',
+  '121-44-8': 'Triethylamine',
+  '7664-38-2': 'Phosphoric acid',
+  '1310-58-3': 'Potassium hydroxide',
+  '10043-52-4': 'Calcium chloride',
+  '7732-18-5': 'Water',
+  '547-58-0': 'Methyl orange',
+  '50-00-0': 'Formaldehyde',
+  '7647-14-5': 'Sodium chloride',
+  '1313-84-4': 'Sodium sulfide',
+  '57-13-6': 'Urea',
+  '9048-46-8': null, // Macromolecular Protein Complex (BSA 66.5 kDa)
+  '7439-95-4': 'Magnesium',
+  '7440-66-6': 'Zinc',
+  '7705-08-0': 'Ferric chloride',
+  '100-52-7': 'Benzaldehyde',
+  '65-85-0': 'Benzoic acid',
+  '91-20-3': 'Naphthalene',
+  '144-55-8': 'Sodium bicarbonate',
+  '497-19-8': 'Sodium carbonate',
+  '10361-37-2': 'Barium chloride dihydrate',
+  '10099-74-8': 'Lead(II) nitrate',
+  '50-99-7': 'D-Glucose',
+  '6104-58-1': 'Coomassie Brilliant Blue G-250',
+  '7447-40-7': 'Potassium chloride',
+  '112926-00-8': 'Silicon dioxide',
+  '10102-17-7': 'Sodium thiosulfate pentahydrate',
+};
+
+export function sanitizeChemicalNameForPubChem(rawNameEn?: string): string {
+  if (!rawNameEn) return '';
+  return rawNameEn
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s*\d+([.,]\d+)?\s*%/g, '')
+    .replace(
+      /\b(Absolute|Glacial|AR Grade|HPLC Grade|USP Grade|Scintillation Grade|Extra Pure|Pure|AR|HPLC|Primary Standard|Indicator Solution|Indicator|Solution|Pellets|Crystals|Ribbon|Powder|Ingot in Kerosene|Fraction V|for Electrophoresis|with Indicator|Deionized|Distilled|Anhydrous|Nonahydrate|Pentahydrate|Dihydrate|Grade)\b/gi,
+      ''
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+// Multi-stage 2D chemical structure URL waterfall (PubChem CDN primary -> CAS -> Clean Name -> NCI Cactus)
+export function getChemicalStructureUrls(chemical: {
+  image_url?: string;
+  cas?: string;
+  cas_number?: string;
+  nameEN?: string;
+  name_en?: string;
+}): string[] {
+  const urls: string[] = [];
+  if (chemical.image_url && chemical.image_url.trim()) {
+    urls.push(chemical.image_url.trim());
+  }
+
+  const rawCas = (chemical.cas_number || chemical.cas || '').trim();
+  const hasValidCas = /^\d+-\d+-\d+$/.test(rawCas);
+
+  if (hasValidCas && Object.prototype.hasOwnProperty.call(CAS_TO_PUBCHEM_COMPOUND, rawCas)) {
+    const mapped = CAS_TO_PUBCHEM_COMPOUND[rawCas];
+    if (mapped === null) {
+      return urls; // Macromolecule -> skip straight to clean Biomolecule Formula Card
+    }
+    urls.push(
+      `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(mapped)}/PNG?image_size=300x300`
+    );
+  }
+
+  const cleanName = sanitizeChemicalNameForPubChem(chemical.name_en || chemical.nameEN || '');
+  if (cleanName) {
+    const byName = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(cleanName)}/PNG?image_size=300x300`;
+    if (!urls.includes(byName)) urls.push(byName);
+  }
+
+  if (hasValidCas) {
+    const byCasPubChem = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(rawCas)}/PNG?image_size=300x300`;
+    if (!urls.includes(byCasPubChem)) urls.push(byCasPubChem);
+    urls.push(`https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(rawCas)}/image`);
+  }
+
+  return urls;
+}
+
 // ฐานข้อมูลสารเคมีมาตรฐานประจำห้องปฏิบัติการ
 export const INITIAL_CHEMICALS: ChemicalItem[] = [
   {
