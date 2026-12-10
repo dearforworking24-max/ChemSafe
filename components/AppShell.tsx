@@ -14,7 +14,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const isPrintPage = pathname?.startsWith('/print/');
 
   if (isPrintPage) {
-    return <main>{children}</main>;
+    return (
+      <Suspense fallback={null}>
+        <main>{children}</main>
+      </Suspense>
+    );
   }
 
   return (

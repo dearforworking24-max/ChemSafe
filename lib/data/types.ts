@@ -14,10 +14,12 @@ export interface UserAccount {
   role: UserRole;
   status: UserStatus;
   student_staff_id: string;
+  organization?: string;
   department: string;
   phone?: string;
   assigned_lab_ids?: string[];
   must_change_password?: boolean;
+  reset_requested_at?: string | null;
   created_at: string;
 }
 
@@ -26,12 +28,27 @@ export interface Laboratory {
   lab_code: string;
   name_th: string;
   name_en: string;
+  organization?: string;
   building: string;
   room_number: string;
   department: string;
   description: string;
   is_active: boolean;
   passcode?: string;
+}
+
+export interface LabTemplate {
+  id: string;
+  code_prefix: string;
+  badge: string;
+  name_th: string;
+  name_en: string;
+  default_building: string;
+  default_department: string;
+  description: string;
+  color_theme: 'emerald' | 'blue' | 'purple' | 'amber' | 'teal' | 'slate';
+  source_lab_id?: string;
+  cas_whitelist?: string[];
 }
 
 export interface RequisitionItem {
@@ -55,8 +72,32 @@ export interface RequisitionItem {
   updated_at?: string;
 }
 
-export type TicketCategory = 'chemical_request' | 'safety_hazard' | 'lab_access' | 'system_issue' | 'other';
+export type TicketCategory =
+  | 'chemical_request'
+  | 'safety_hazard'
+  | 'lab_access'
+  | 'system_issue'
+  | 'password_reset'
+  | 'other';
 export type TicketStatus = 'open' | 'in_progress' | 'resolved';
+
+export type SystemActivityCategory =
+  | 'LAB_MANAGEMENT'
+  | 'OWNER_PROVISION'
+  | 'SECURITY_AUTH'
+  | 'ACCOUNT_STATUS'
+  | 'SUPPORT_TICKET';
+
+export interface SystemActivityLog {
+  id: string;
+  category: SystemActivityCategory;
+  action: string;
+  actor_email: string;
+  actor_role: UserRole;
+  organization?: string;
+  target_label: string;
+  created_at: string;
+}
 
 export interface SupportTicket {
   id: string;

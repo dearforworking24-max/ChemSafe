@@ -46,12 +46,9 @@ export default function ScannerPage() {
   const qrCodeInstanceRef = useRef<Html5Qrcode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isStaff = userRole === 'staff' || userRole === 'superadmin';
+  const isStaff = userRole === 'staff';
   const canManageChemicalLab = Boolean(
-    chemical && (
-      userRole === 'superadmin' ||
-      (userRole === 'staff' && (!chemical.lab_id || assignedLabIds.includes(chemical.lab_id)))
-    )
+    chemical && userRole === 'staff' && (!chemical.lab_id || assignedLabIds.includes(chemical.lab_id))
   );
 
   // 1. ตรวจสอบการเข้าสู่ระบบ & โหลดข้อมูลแยกตามสิทธิ์ (Guest ไม่เห็นห้องแล็บหรือสต๊อกจริง; สมาชิกเห็นเฉพาะแล็บตัวเอง)
@@ -86,14 +83,21 @@ export default function ScannerPage() {
         }
       } catch (e) {}
 
+      if (detectedRole === 'superadmin') {
+        const refChems = getPublicReferenceChemicals();
+        setAllLabs([]);
+        setActiveLab(null);
+        setLabChemicals(refChems.slice(0, 12));
+        setAuthChecking(false);
+        return;
+      }
+
       const [labs, items] = await Promise.all([
         hybridDB.getLabs(),
         hybridDB.getChemicals()
       ]);
 
-      const permittedLabs = detectedRole === 'superadmin'
-        ? labs
-        : labs.filter(l => userAssignedLabs.includes(l.id));
+      const permittedLabs = labs.filter(l => userAssignedLabs.includes(l.id));
       setAllLabs(permittedLabs);
 
       let currentLabId = hybridDB.getActiveLabId();
@@ -211,7 +215,7 @@ export default function ScannerPage() {
 
     const query = code.trim().toLowerCase();
 
-    if (!isLoggedIn) {
+    if (!isLoggedIn || userRole === 'superadmin') {
       const refItems = getPublicReferenceChemicals();
       const foundRef = refItems.find(
         c =>

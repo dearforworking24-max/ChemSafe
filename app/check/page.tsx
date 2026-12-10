@@ -42,13 +42,13 @@ export default function CheckPage() {
         try {
           const parsed = JSON.parse(userSession);
           const role = parsed.role || 'student';
-          const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
-          const items = await hybridDB.getChemicals();
-          const permitted = role === 'superadmin'
-            ? items
-            : items.filter(c => c.lab_id && assignedIds.includes(c.lab_id));
-          for (const c of permitted) {
-            map.set(c.id, c);
+          if (role !== 'superadmin') {
+            const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
+            const items = await hybridDB.getChemicals();
+            const permitted = items.filter(c => c.lab_id && assignedIds.includes(c.lab_id));
+            for (const c of permitted) {
+              map.set(c.id, c);
+            }
           }
         } catch (e) {}
       }

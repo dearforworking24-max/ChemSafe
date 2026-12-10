@@ -2,9 +2,10 @@
 
 import { useState, useEffect } from 'react';
 import { hybridDB, isMockDatabaseMode } from '@/lib/supabase';
-import { Beaker, Lock, ShieldCheck, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { Beaker, Lock, ShieldCheck, Loader2, AlertCircle, Eye, EyeOff, KeyRound } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import ForgotPasswordModal from '@/components/ForgotPasswordModal';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -14,23 +15,44 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDemoMode, setIsDemoMode] = useState(false);
+  const [isForgotOpen, setIsForgotOpen] = useState(false);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
 
   useEffect(() => {
     setIsDemoMode(isMockDatabaseMode());
   }, []);
 
+  useEffect(() => {
+    if (lockoutSecondsLeft <= 0) return;
+    const timer = setInterval(() => {
+      setLockoutSecondsLeft(prev => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockoutSecondsLeft]);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (lockoutSecondsLeft > 0) return;
     setError(null);
     setIsLoading(true);
 
     try {
       const res = await hybridDB.loginUser(email.trim(), password);
       if (!res.success || !res.user) {
-        setError(res.message || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+        const nextFails = failedAttempts + 1;
+        setFailedAttempts(nextFails);
+        if (nextFails >= 5) {
+          setLockoutSecondsLeft(60);
+          setFailedAttempts(0);
+          setError('กรอกรหัสผ่านผิดเกิน 5 ครั้ง ระบบระงับการเข้าสู่ระบบชั่วคราว 60 วินาทีเพื่อป้องกันการสุ่มเดารหัสผ่าน');
+        } else {
+          setError(`${res.message || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง'} (เหลือโอกาสอีก ${5 - nextFails} ครั้ง)`);
+        }
         setIsLoading(false);
         return;
       }
+      setFailedAttempts(0);
 
       // Set active lab to user's assigned lab
       if (res.user.assigned_lab_ids && res.user.assigned_lab_ids.length > 0) {
@@ -170,7 +192,16 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">รหัสผ่าน</label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">รหัสผ่าน</label>
+              <button
+                type="button"
+                onClick={() => setIsForgotOpen(true)}
+                className="text-xs font-bold text-[#149b5f] dark:text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <KeyRound size={12} /> ลืมรหัสผ่าน?
+              </button>
+            </div>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
@@ -192,10 +223,15 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            disabled={isLoading}
-            className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold py-3.5 rounded-xl transition-all shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 mt-2"
+            disabled={isLoading || lockoutSecondsLeft > 0}
+            className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 text-white font-bold py-3.5 rounded-xl transition-all shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 mt-2 cursor-pointer"
           >
-            {isLoading ? (
+            {lockoutSecondsLeft > 0 ? (
+              <>
+                <Lock size={18} />
+                ระงับชั่วคราว รออีก {lockoutSecondsLeft} วินาที...
+              </>
+            ) : isLoading ? (
               <>
                 <Loader2 className="animate-spin" size={18} />
                 กำลังตรวจสอบรหัสผ่าน...
@@ -219,6 +255,12 @@ export default function LoginPage() {
         </form>
 
       </div>
+
+      <ForgotPasswordModal
+        isOpen={isForgotOpen}
+        initialEmail={email}
+        onClose={() => setIsForgotOpen(false)}
+      />
     </main>
   );
 }

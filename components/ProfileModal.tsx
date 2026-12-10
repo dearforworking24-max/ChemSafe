@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { hybridDB } from '@/lib/supabase';
-import { UserRole, Laboratory, hashPassword } from '@/lib/multi-lab-engine';
+import { UserRole, Laboratory, evaluatePasswordStrength } from '@/lib/multi-lab-engine';
 import { 
   X, User, Mail, ShieldCheck, Building2, Phone, 
   Key, Lock, Save, CheckCircle, AlertCircle, Loader2
@@ -19,10 +19,12 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
   const [labs, setLabs] = useState<Laboratory[]>([]);
   const [fullName, setFullName] = useState('');
   const [studentStaffId, setStudentStaffId] = useState('');
+  const [organization, setOrganization] = useState('');
   const [department, setDepartment] = useState('');
   const [phone, setPhone] = useState('');
 
-  // Password Change
+  // Password Change (Requires Current Password Verification + PBKDF2-100k Strong Policy)
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -51,6 +53,7 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
           setUser(merged);
           setFullName(merged.full_name || '');
           setStudentStaffId(merged.student_staff_id || '');
+          setOrganization(merged.organization || '');
           setDepartment(merged.department || '');
           setPhone(merged.phone || '');
         } catch (e) {}
@@ -67,35 +70,49 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    if (newPassword && newPassword.length < 6) {
-      setErrorMsg('รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
-      return;
-    }
-
-    if (newPassword && newPassword !== confirmPassword) {
-      setErrorMsg('รหัสผ่านใหม่และการยืนยันรหัสผ่านไม่ตรงกัน');
-      return;
+    if (newPassword) {
+      if (!currentPassword) {
+        setErrorMsg('กรุณากรอกรหัสผ่านปัจจุบันเพื่อยืนยันตัวตนก่อนเปลี่ยนรหัสผ่านใหม่');
+        return;
+      }
+      const strength = evaluatePasswordStrength(newPassword);
+      if (!strength.valid) {
+        setErrorMsg(strength.errorMessage || 'รหัสผ่านใหม่ไม่ผ่านเกณฑ์ความปลอดภัย');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        setErrorMsg('รหัสผ่านใหม่และการยืนยันรหัสผ่านไม่ตรงกัน');
+        return;
+      }
     }
 
     setIsLoading(true);
     try {
-      // 1. Prepare profile updates
+      // 1. If password change requested, verify current password & upgrade hash via PBKDF2-100k first
+      if (newPassword) {
+        const pwRes = await hybridDB.changeUserPasswordSecurely({
+          userId: user.id,
+          email: user.email,
+          currentPassword,
+          newPassword,
+        });
+        if (!pwRes.success) {
+          setErrorMsg(pwRes.message || 'ไม่สามารถเปลี่ยนรหัสผ่านได้');
+          setIsLoading(false);
+          return;
+        }
+      }
+
+      // 2. Prepare profile metadata updates
       const profileUpdates: any = {
         full_name: fullName,
         student_staff_id: studentStaffId,
+        organization,
         department,
         phone
       };
 
-      // 2. If password provided, hash it
-      if (newPassword) {
-        const salt = user.salt || `salt_${Date.now()}`;
-        const hashed = await hashPassword(newPassword, salt);
-        profileUpdates.salt = salt;
-        profileUpdates.password_hash = hashed;
-      }
-
-      // 3. Persist via hybridDB (updates both enterprise users store / Supabase and active session)
+      // 3. Persist via hybridDB
       await hybridDB.updateUserProfile(user.id, user.email, profileUpdates);
 
       const updatedData = { ...user, ...profileUpdates };
@@ -104,6 +121,7 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
       setSuccessMsg('บันทึกการเปลี่ยนแปลงข้อมูลโปรไฟล์เรียบร้อยแล้ว!');
       if (onProfileUpdated) onProfileUpdated(updatedData);
 
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
 
@@ -129,9 +147,14 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
     }
   };
 
-  const assignedLabNames = labs
-    .filter(l => user.assigned_lab_ids?.includes(l.id))
-    .map(l => `${l.lab_code} - ${l.name_th} (${l.room_number})`);
+  const assignedLabNames =
+    user.role === 'superadmin'
+      ? []
+      : labs
+          .filter(l => user.assigned_lab_ids?.includes(l.id))
+          .map(l => `${l.lab_code} - ${l.name_th} (${l.room_number})`);
+
+  const pwStrength = evaluatePasswordStrength(newPassword);
 
   return (
     <div className="fixed inset-0 bg-black/70 dark:bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
@@ -223,6 +246,17 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
             </div>
           </div>
 
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">องค์กร / มหาวิทยาลัย / สถาบัน</label>
+            <input
+              type="text"
+              placeholder="เช่น มหาวิทยาลัยรังสิต (RSU)"
+              value={organization}
+              onChange={(e) => setOrganization(e.target.value)}
+              className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 shadow-sm"
+            />
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">ภาควิชา / สังกัด</label>
@@ -250,17 +284,35 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
             </div>
           </div>
 
-          {/* Change Password (Optional) */}
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-            <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-2 flex items-center gap-1.5">
-              <Key size={14} className="text-amber-500" /> เปลี่ยนรหัสผ่านใหม่ (ไม่บังคับ - เว้นว่างหากไม่เปลี่ยน)
+          {/* Change Password (PBKDF2-100k + Current Password Verification) */}
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <Key size={14} className="text-amber-500" /> เปลี่ยนรหัสผ่านใหม่ (PBKDF2 100,000 รอบ — เว้นว่างหากไม่เปลี่ยน)
+              </span>
+              {newPassword && (
+                <span className={`text-[11px] font-bold ${pwStrength.valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                  ระดับความปลอดภัย: {pwStrength.label}
+                </span>
+              )}
             </h4>
+
+            <div>
+              <input
+                type="password"
+                placeholder="รหัสผ่านปัจจุบัน (จำเป็นต้องกรอกเมื่อต้องการตั้งรหัสผ่านใหม่)"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required={Boolean(newPassword)}
+                className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 shadow-sm"
+              />
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <input
                   type="password"
-                  placeholder="รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)"
+                  placeholder="รหัสผ่านใหม่ (8+ ตัว, A-Z, a-z, 0-9)"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 shadow-sm"
@@ -276,6 +328,39 @@ export default function ProfileModal({ isOpen, onClose, onProfileUpdated }: Prof
                 />
               </div>
             </div>
+
+            {newPassword && (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[1, 2, 3, 4].map(level => (
+                    <div
+                      key={level}
+                      className={`h-1.5 rounded-full transition-colors ${
+                        pwStrength.score >= level
+                          ? pwStrength.score >= 3
+                            ? 'bg-emerald-500'
+                            : 'bg-amber-500'
+                          : 'bg-slate-200 dark:bg-slate-800'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+                  <span className={pwStrength.checks.minLength ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-400'}>
+                    {pwStrength.checks.minLength ? '✓' : '○'} อย่างน้อย 8 ตัวอักษร
+                  </span>
+                  <span className={pwStrength.checks.hasUpper ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-400'}>
+                    {pwStrength.checks.hasUpper ? '✓' : '○'} พิมพ์ใหญ่ (A-Z)
+                  </span>
+                  <span className={pwStrength.checks.hasLower ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-400'}>
+                    {pwStrength.checks.hasLower ? '✓' : '○'} พิมพ์เล็ก (a-z)
+                  </span>
+                  <span className={pwStrength.checks.hasNumber ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-400'}>
+                    {pwStrength.checks.hasNumber ? '✓' : '○'} ตัวเลข (0-9)
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Footer Actions */}

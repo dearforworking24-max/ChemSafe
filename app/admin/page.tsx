@@ -3,7 +3,16 @@
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { hybridDB } from '@/lib/supabase';
-import { ChemicalItem, checkCabinetSafety, StorageConflict, RiskLevel, ReactiveGroup } from '@/lib/chemical-engine';
+import {
+  ChemicalItem,
+  checkCabinetSafety,
+  StorageConflict,
+  RiskLevel,
+  ReactiveGroup,
+  getEffectiveMinQuantity,
+  isChemicalLowStock,
+  getChemicalExpiryStatus,
+} from '@/lib/chemical-engine';
 import { Laboratory, UserAccount } from '@/lib/multi-lab-engine';
 import { 
   Beaker, ShieldAlert, Users, Search, Plus, Edit, 
@@ -14,6 +23,7 @@ import Link from 'next/link';
 import UsageLogTable from '@/components/UsageLogTable';
 import MasterChemicalPickerModal from '@/components/MasterChemicalPickerModal';
 import LabMembersManager from '@/components/LabMembersManager';
+import LabTemplateWizardModal from '@/components/LabTemplateWizardModal';
 
 export default function AdminDashboard() {
   const router = useRouter();
@@ -25,6 +35,7 @@ export default function AdminDashboard() {
   const [hasNoAssignedLab, setHasNoAssignedLab] = useState(false);
 
   const [labs, setLabs] = useState<Laboratory[]>([]);
+  const [allSystemLabs, setAllSystemLabs] = useState<Laboratory[]>([]);
   const [activeLabId, setActiveLabId] = useState<string>('lab-org-01');
   const [chemicals, setChemicals] = useState<any[]>([]);
   const [cabinetConflicts, setCabinetConflicts] = useState<StorageConflict[]>([]);
@@ -53,18 +64,9 @@ export default function AdminDashboard() {
   const [currentEditId, setCurrentEditId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Modal State for Staff Creating New Lab
+  // Modal State for Staff Creating / Editing Lab via Template Wizard
   const [isCreateLabOpen, setIsCreateLabOpen] = useState(false);
-  const [isSavingLab, setIsSavingLab] = useState(false);
-  const [newLabForm, setNewLabForm] = useState({
-    lab_code: '',
-    name_th: '',
-    name_en: '',
-    building: 'อาคารวิทยาศาสตร์ (Science Complex)',
-    room_number: '',
-    department: 'สาขาวิชาเคมี',
-    description: ''
-  });
+  const [labWizardMode, setLabWizardMode] = useState<'create' | 'edit'>('create');
 
   const [formData, setFormData] = useState({
     name_th: '',
@@ -74,6 +76,7 @@ export default function AdminDashboard() {
     risk_level: 'ความเสี่ยงต่ำ' as RiskLevel,
     reactive_group: 'salt_neutral' as ReactiveGroup,
     quantity: 1000,
+    min_quantity: 500,
     unit: 'ml',
     lab_id: 'lab-org-01',
     storage_location: 'ชั้นวางสารเคมีทั่วไป (General Reagent Shelf)',
@@ -82,6 +85,7 @@ export default function AdminDashboard() {
     molecular_weight: '',
     density: '',
     expire_date: '2029-12-31',
+    lot_no: '',
     storage_rules: '',
     disposal_instructions: ''
   });
@@ -109,7 +113,11 @@ export default function AdminDashboard() {
     if (userSession) {
       try {
         const parsed = JSON.parse(userSession);
-        if (parsed.role === 'staff' || parsed.role === 'superadmin') {
+        if (parsed.role === 'superadmin') {
+          window.location.href = '/superadmin';
+          return;
+        }
+        if (parsed.role === 'staff') {
           setCurrentUser(parsed);
           setIsAuthorized(true);
           let currentLab = hybridDB.getActiveLabId();
@@ -118,6 +126,7 @@ export default function AdminDashboard() {
             const assignedIds: string[] = Array.isArray(parsed.assigned_lab_ids) ? parsed.assigned_lab_ids : [];
             if (assignedIds.length === 0) {
               setHasNoAssignedLab(true);
+              hybridDB.getLabs().then(setAllSystemLabs).catch(() => {});
               setIsLoading(false);
               return;
             }
@@ -140,37 +149,28 @@ export default function AdminDashboard() {
     }
   }, []);
 
-  const handleCreateLabSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSavingLab(true);
-    try {
-      const created = await hybridDB.createLabByStaff({
-        lab_code: newLabForm.lab_code || `LAB-${Date.now().toString().slice(-4)}`,
-        name_th: newLabForm.name_th,
-        name_en: newLabForm.name_en || newLabForm.name_th,
-        building: newLabForm.building,
-        room_number: newLabForm.room_number,
-        department: newLabForm.department,
-        description: newLabForm.description
-      }, currentUser.id);
-
-      setIsCreateLabOpen(false);
-      setNewLabForm({
-        lab_code: '',
-        name_th: '',
-        name_en: '',
-        building: 'อาคารวิทยาศาสตร์ (Science Complex)',
-        room_number: '',
-        department: 'สาขาวิชาเคมี',
-        description: ''
-      });
-      setActiveLabId(created.id);
-      loadLabAndChemicals(created.id);
-      alert(`สร้างห้องปฏิบัติการ ${created.name_th} (${created.lab_code}) สำเร็จเรียบร้อย!`);
-    } catch (err: any) {
-      alert(err.message || 'เกิดข้อผิดพลาดในการสร้างห้องแล็บ');
-    } finally {
-      setIsSavingLab(false);
+  const handleLabWizardCompleted = async (savedLab: Laboratory, seededCount: number) => {
+    setIsCreateLabOpen(false);
+    const raw = localStorage.getItem('chemSafeUser');
+    let refreshedUser = currentUser;
+    if (raw) {
+      try {
+        refreshedUser = JSON.parse(raw);
+        setCurrentUser(refreshedUser);
+      } catch (e) {}
+    }
+    setHasNoAssignedLab(false);
+    hybridDB.setActiveLabId(savedLab.id);
+    setActiveLabId(savedLab.id);
+    await loadLabAndChemicals(savedLab.id, refreshedUser);
+    if (labWizardMode === 'create') {
+      alert(
+        seededCount > 0
+          ? `สร้างห้องปฏิบัติการ ${savedLab.name_th} (${savedLab.lab_code}) พร้อมเตรียมรายการสารเคมีมาตรฐาน ${seededCount} ชนิด (ยอดตั้งต้น 0) เรียบร้อยแล้ว!`
+          : `สร้างห้องปฏิบัติการ ${savedLab.name_th} (${savedLab.lab_code}) เรียบร้อยแล้ว!`
+      );
+    } else if (seededCount > 0) {
+      alert(`บันทึกข้อมูลห้องแล็บและนำเข้าสารเคมีตั้งต้นเพิ่ม ${seededCount} ชนิดเรียบร้อยแล้ว!`);
     }
   };
 
@@ -182,6 +182,7 @@ export default function AdminDashboard() {
       hybridDB.getChemicals(labId),
       hybridDB.getRequisitions(labId)
     ]);
+    setAllSystemLabs(labsData);
 
     const permittedLabs = activeUser?.role === 'staff'
       ? labsData.filter(l => Array.isArray(activeUser.assigned_lab_ids) && activeUser.assigned_lab_ids.includes(l.id))
@@ -214,6 +215,7 @@ export default function AdminDashboard() {
       risk_level: 'ความเสี่ยงต่ำ',
       reactive_group: 'salt_neutral',
       quantity: 1000,
+      min_quantity: 500,
       unit: 'ml',
       lab_id: activeLabId,
       storage_location: 'ชั้นวางสารเคมีทั่วไป (General Reagent Shelf)',
@@ -222,6 +224,7 @@ export default function AdminDashboard() {
       molecular_weight: '',
       density: '',
       expire_date: '2029-12-31',
+      lot_no: '',
       storage_rules: 'เก็บในที่แห้งและมีอากาศถ่ายเทสะดวก',
       disposal_instructions: 'บำบัดตามขั้นตอนมาตรฐาน'
     });
@@ -239,6 +242,7 @@ export default function AdminDashboard() {
       risk_level: chem.risk_level,
       reactive_group: chem.reactive_group || 'salt_neutral',
       quantity: chem.quantity || 0,
+      min_quantity: getEffectiveMinQuantity(chem),
       unit: chem.unit || 'ml',
       lab_id: chem.lab_id || activeLabId,
       storage_location: chem.storage_location || 'ชั้นวางสารเคมีทั่วไป',
@@ -246,7 +250,8 @@ export default function AdminDashboard() {
       description: chem.description || '',
       molecular_weight: chem.molecular_weight || '',
       density: chem.density || '',
-      expire_date: chem.expire_date || '2029-12-31',
+      expire_date: chem.expire_date || '',
+      lot_no: chem.lot_no || '',
       storage_rules: chem.storage_rules || '',
       disposal_instructions: chem.disposal_instructions || ''
     });
@@ -369,9 +374,19 @@ export default function AdminDashboard() {
     if (filterRisk === 'low') return c.risk_level === 'ความเสี่ยงต่ำ';
     if (filterRisk === 'medium') return c.risk_level === 'ความเสี่ยงปานกลาง';
     if (filterRisk === 'high') return c.risk_level === 'ความเสี่ยงสูง';
-    if (filterRisk === 'low_stock') return (c.quantity || 0) <= 500;
+    if (filterRisk === 'low_stock') return isChemicalLowStock(c);
+    if (filterRisk === 'expiry_alert') {
+      const st = getChemicalExpiryStatus(c.expire_date, 30).status;
+      return st === 'expired' || st === 'expiring_soon';
+    }
     return true;
   });
+
+  const lowStockCount = chemicals.filter(c => isChemicalLowStock(c)).length;
+  const expiryAlertCount = chemicals.filter(c => {
+    const st = getChemicalExpiryStatus(c.expire_date, 30).status;
+    return st === 'expired' || st === 'expiring_soon';
+  }).length;
 
   const activeLab = labs.find(l => l.id === activeLabId);
 
@@ -385,44 +400,65 @@ export default function AdminDashboard() {
 
   if (hasNoAssignedLab) {
     return (
-      <main className="min-h-[80vh] bg-[var(--bg-app)] text-[var(--text-primary)] p-6 flex items-center justify-center">
-        <div className="max-w-md w-full bg-white dark:bg-[#0e121b] border border-amber-200 dark:border-amber-800/60 rounded-3xl p-8 text-center space-y-3 shadow-lg">
-          <AlertTriangle size={40} className="text-amber-500 mx-auto" />
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white">ยังไม่ได้รับมอบหมายห้องปฏิบัติการ</h2>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            บัญชีผู้ดูแลแล็บของคุณยังไม่ได้ผูกกับห้องปฏิบัติการใด กรุณาแจ้งผู้ดูแลระบบส่วนกลาง (Admin) เพื่อกำหนดห้องแล็บที่รับผิดชอบ
-          </p>
-          <Link href="/help" className="inline-block bg-[#149b5f] hover:bg-emerald-600 text-white text-xs font-bold px-5 py-2.5 rounded-xl transition-colors">
-            ส่งคำร้องถึงผู้ดูแลระบบ
-          </Link>
+      <main className="min-h-[80vh] bg-[var(--bg-app)] text-[var(--text-primary)] p-4 md:p-8">
+        <div className="max-w-4xl mx-auto space-y-4">
+          <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800/60 rounded-2xl p-4 text-xs text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-3">
+            <div>
+              <strong>👋 ยินดีต้อนรับเจ้าของห้องปฏิบัติการ ({currentUser?.full_name})</strong>
+              <p className="text-emerald-700 dark:text-emerald-400 mt-0.5">
+                คุณสามารถเลือกเทมเพลตห้องแล็บมาตรฐานเพื่อสร้างห้องปฏิบัติการของคุณพร้อมชุดสารเคมีตั้งต้นได้เองทันที โดยไม่ต้องรอแอดมินสร้างให้
+              </p>
+            </div>
+          </div>
+
+          <LabTemplateWizardModal
+            isOpen={true}
+            inline={true}
+            mode="create"
+            defaultOrganization={currentUser?.organization || ''}
+            defaultDepartment={currentUser?.department || ''}
+            ownerUserId={currentUser?.id}
+            existingLabs={allSystemLabs}
+            onCompleted={async (createdLab, seededCount) => {
+              setLabWizardMode('create');
+              await handleLabWizardCompleted(createdLab, seededCount);
+            }}
+          />
         </div>
       </main>
     );
   }
-
-  const lowStockCount = chemicals.filter(c => (c.quantity || 0) <= 500).length;
 
   return (
     <main className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] p-4 md:p-8 transition-colors">
       <div className="max-w-7xl mx-auto space-y-8">
         
         {/* Top Context Banner */}
-        <div className="bg-emerald-500/10 dark:bg-emerald-950/30 border border-emerald-300/80 dark:border-emerald-800/60 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-center gap-3">
+        <div className="bg-emerald-500/10 dark:bg-emerald-950/30 border border-emerald-300/80 dark:border-emerald-800/60 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start sm:items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
               <Building size={20} />
             </div>
-            <div className="text-xs">
-              <p className="font-bold text-emerald-900 dark:text-emerald-200">
-                🏢 ห้องปฏิบัติการที่กำลังจัดการ: {activeLab ? `${activeLab.lab_code} - ${activeLab.name_th} (${activeLab.room_number})` : 'กำลังโหลด...'}
-              </p>
-              <p className="text-emerald-700/90 dark:text-emerald-400/90 mt-0.5">
-                ผู้รับผิดชอบ: {currentUser?.full_name} {currentUser?.role === 'staff' ? `(สิทธิ์ดูแลเฉพาะห้องแล็บที่ได้รับมอบหมาย ${labs.length} ห้อง)` : '(สิทธิ์ผู้ดูแลระบบส่วนกลาง)'}
+            <div className="text-xs space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {activeLab?.organization && (
+                  <span className="bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300 border border-purple-300 dark:border-purple-800/70 px-2 py-0.5 rounded-md font-bold text-[11px]">
+                    🏛️ {activeLab.organization}
+                  </span>
+                )}
+                <p className="font-bold text-emerald-900 dark:text-emerald-200">
+                  {activeLab ? `${activeLab.lab_code} - ${activeLab.name_th} (${activeLab.room_number})` : 'กำลังโหลด...'}
+                </p>
+              </div>
+              <p className="text-emerald-700/90 dark:text-emerald-400/90">
+                {activeLab ? `${activeLab.building} • ${activeLab.department} • ` : ''}
+                ผู้รับผิดชอบ: {currentUser?.full_name}
               </p>
             </div>
           </div>
-          {labs.length > 1 && (
-            <div className="flex items-center gap-2 shrink-0">
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {labs.length > 1 && (
               <select
                 value={activeLabId}
                 onChange={(e) => handleLabChange(e.target.value)}
@@ -432,8 +468,32 @@ export default function AdminDashboard() {
                   <option key={l.id} value={l.id}>{l.lab_code} - {l.name_th}</option>
                 ))}
               </select>
-            </div>
-          )}
+            )}
+
+            {activeLab && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLabWizardMode('edit');
+                  setIsCreateLabOpen(true);
+                }}
+                className="bg-white dark:bg-[#0e121b] hover:bg-emerald-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 border border-emerald-300 dark:border-emerald-800 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Edit size={13} className="text-[#149b5f]" /> แก้ไขข้อมูลแล็บ
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setLabWizardMode('create');
+                setIsCreateLabOpen(true);
+              }}
+              className="bg-[#149b5f] hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+            >
+              <Sparkles size={13} /> + สร้างแล็บเพิ่ม (เทมเพลต)
+            </button>
+          </div>
         </div>
 
         {/* Section Header (Horpark Title & Action Style) */}
@@ -458,6 +518,14 @@ export default function AdminDashboard() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              href={`/print/inventory?lab=${activeLabId}`}
+              target="_blank"
+              className="bg-white dark:bg-[#11141c] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs"
+            >
+              <Printer size={15} className="text-[#149b5f]" /> พิมพ์รายงานคลัง A4
+            </Link>
+
             <button
               onClick={handleExportCSV}
               className="bg-white dark:bg-[#11141c] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
@@ -557,18 +625,18 @@ export default function AdminDashboard() {
             </div>
           </Link>
 
-          {/* Card 4: Low Stock Alert */}
+          {/* Card 4: Min Stock & 30-Day Expiry Alert */}
           <div className="bg-white dark:bg-[#0e121b] border border-slate-200 dark:border-slate-800/90 rounded-2xl p-5 shadow-xs hover:border-orange-500/40 transition-all flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">สารเคมีสต็อกใกล้หมด</p>
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">ต่ำกว่าเกณฑ์ขั้นต่ำ / หมดอายุ</p>
               <div className="flex items-baseline gap-1.5">
-                <span className={`text-3xl font-black font-mono ${lowStockCount > 0 ? 'text-orange-600 dark:text-orange-400' : 'text-slate-900 dark:text-white'}`}>
+                <span className={`text-3xl font-black font-mono ${lowStockCount + expiryAlertCount > 0 ? 'text-orange-600 dark:text-orange-400' : 'text-slate-900 dark:text-white'}`}>
                   {lowStockCount}
                 </span>
-                <span className="text-xs text-slate-500">รายการ</span>
+                <span className="text-xs text-slate-500">รายการสต็อกต่ำ</span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                (คงเหลือ ≤ 500 หน่วย)
+              <p className={`text-[11px] mt-1 font-medium ${expiryAlertCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                {expiryAlertCount > 0 ? `⏰ หมดอายุ/ใกล้หมด (30 วัน): ${expiryAlertCount} รายการ` : '✓ ยังไม่พบขวดใกล้หมดอายุใน 30 วัน'}
               </p>
             </div>
             <div className="w-12 h-12 rounded-2xl bg-orange-50 dark:bg-orange-950/60 border border-orange-200 dark:border-orange-800/50 flex items-center justify-center text-orange-600 dark:text-orange-400 shadow-xs">
@@ -675,7 +743,8 @@ export default function AdminDashboard() {
                     { id: 'low', label: 'ความเสี่ยงต่ำ' },
                     { id: 'medium', label: 'ความเสี่ยงปานกลาง' },
                     { id: 'high', label: 'ความเสี่ยงสูง' },
-                    { id: 'low_stock', label: '⚠️ สต็อกใกล้หมด' }
+                    { id: 'low_stock', label: `⚠️ ต่ำกว่าเกณฑ์ขั้นต่ำ (${lowStockCount})` },
+                    { id: 'expiry_alert', label: `⏰ หมดอายุ / ใกล้หมด 30 วัน (${expiryAlertCount})` },
                   ].map((f) => (
                     <button
                       key={f.id}
@@ -765,13 +834,13 @@ export default function AdminDashboard() {
                       <div>
                         <span className="text-[10px] text-emerald-800 dark:text-emerald-400 font-bold block">คงเหลือในแล็บ:</span>
                         <div className="flex items-baseline gap-1.5">
-                          <span className={`text-base font-black font-mono ${chem.quantity <= 500 ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>
+                          <span className={`text-base font-black font-mono ${isChemicalLowStock(chem) ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>
                             {chem.quantity?.toLocaleString()}
                           </span>
                           <span className="text-xs text-slate-500">{chem.unit}</span>
-                          {chem.quantity <= 500 && (
+                          {isChemicalLowStock(chem) && (
                             <span className="text-[9px] bg-red-100 text-red-600 dark:bg-red-950/80 dark:text-red-400 font-bold px-1.5 py-0.2 rounded border border-red-200">
-                              ใกล้หมด
+                              {chem.quantity === 0 ? 'รอใส่ยอดจริง' : `ต่ำกว่าเกณฑ์ (${getEffectiveMinQuantity(chem)})`}
                             </span>
                           )}
                         </div>
@@ -892,16 +961,19 @@ export default function AdminDashboard() {
                           {/* Quantity with Quick Restock / Deduct Buttons */}
                           <td className="px-5 py-4">
                             <div className="flex flex-col gap-1">
-                              <div className="flex items-center gap-2">
-                                <span className={`font-bold font-mono text-sm ${chem.quantity <= 500 ? 'text-red-600 dark:text-red-400 font-black' : 'text-slate-900 dark:text-white'}`}>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={`font-bold font-mono text-sm ${isChemicalLowStock(chem) ? 'text-red-600 dark:text-red-400 font-black' : 'text-slate-900 dark:text-white'}`}>
                                   {chem.quantity?.toLocaleString()} {chem.unit}
                                 </span>
-                                {chem.quantity <= 500 && (
-                                  <span className="text-[10px] bg-red-100 dark:bg-red-950/80 text-red-600 dark:text-red-400 font-bold px-1.5 py-0.2 rounded border border-red-200 dark:border-red-900">
-                                    ใกล้หมด
+                                {isChemicalLowStock(chem) && (
+                                  <span className="text-[10px] bg-red-100 dark:bg-red-950/80 text-red-600 dark:text-red-400 font-bold px-1.5 py-0.5 rounded border border-red-200 dark:border-red-900">
+                                    {chem.quantity === 0 ? 'รอระบุยอดจริง' : 'ต่ำกว่าเกณฑ์'}
                                   </span>
                                 )}
                               </div>
+                              <span className="text-[10px] text-slate-400 font-mono">
+                                เกณฑ์เตือนขั้นต่ำ: {getEffectiveMinQuantity(chem).toLocaleString()} {chem.unit}
+                              </span>
 
                               {/* Quick Buttons: + เติมของ / - ลดของ */}
                               <div className="flex items-center gap-1.5 pt-0.5">
@@ -924,9 +996,36 @@ export default function AdminDashboard() {
                           </td>
 
                           <td className="px-5 py-4 text-xs">
-                            <span className="bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/40 px-2.5 py-1 rounded-lg inline-block font-medium">
-                              {chem.storage_location || 'ชั้นวางทั่วไป'}
-                            </span>
+                            <div className="space-y-1">
+                              <span className="bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/40 px-2.5 py-1 rounded-lg inline-block font-medium">
+                                {chem.storage_location || 'ชั้นวางทั่วไป'}
+                              </span>
+                              {(() => {
+                                const exp = getChemicalExpiryStatus(chem.expire_date, 30);
+                                if (exp.status === 'expired') {
+                                  return (
+                                    <span className="block w-fit text-[10px] font-bold bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-300 border border-red-300 dark:border-red-800 px-2 py-0.5 rounded-md">
+                                      🔴 {exp.label}
+                                    </span>
+                                  );
+                                }
+                                if (exp.status === 'expiring_soon') {
+                                  return (
+                                    <span className="block w-fit text-[10px] font-bold bg-orange-100 dark:bg-orange-950/80 text-orange-700 dark:text-orange-300 border border-orange-300 dark:border-orange-800 px-2 py-0.5 rounded-md">
+                                      🟠 {exp.label}
+                                    </span>
+                                  );
+                                }
+                                if (exp.status === 'valid') {
+                                  return (
+                                    <span className="block text-[10px] text-slate-400 font-mono">
+                                      หมดอายุ: {exp.label}
+                                    </span>
+                                  );
+                                }
+                                return null;
+                              })()}
+                            </div>
                           </td>
 
                           <td className="px-5 py-4 text-center">
@@ -1148,10 +1247,22 @@ export default function AdminDashboard() {
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">จำนวนคงเหลือ</label>
                     <input
                       type="number"
+                      min={0}
                       required
                       value={formData.quantity}
                       onChange={(e) => setFormData({ ...formData, quantity: Number(e.target.value) })}
                       className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-amber-700 dark:text-amber-400 mb-1">จุดเตือนสต็อกขั้นต่ำ (Min Stock)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={formData.min_quantity}
+                      onChange={(e) => setFormData({ ...formData, min_quantity: Number(e.target.value) })}
+                      className="w-full bg-white dark:bg-[#111] border border-amber-300 dark:border-amber-800 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
                     />
                   </div>
                   <div>
@@ -1165,6 +1276,9 @@ export default function AdminDashboard() {
                       className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
                     />
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">ตู้/ตำแหน่งจัดเก็บ</label>
                     <input
@@ -1174,6 +1288,25 @@ export default function AdminDashboard() {
                       onChange={(e) => setFormData({ ...formData, storage_location: e.target.value })}
                       placeholder="เช่น ตู้เก็บกรด AC-01"
                       className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">วันหมดอายุสารเคมี</label>
+                    <input
+                      type="date"
+                      value={formData.expire_date}
+                      onChange={(e) => setFormData({ ...formData, expire_date: e.target.value })}
+                      className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">เลขล็อต (Lot No.)</label>
+                    <input
+                      type="text"
+                      value={formData.lot_no}
+                      onChange={(e) => setFormData({ ...formData, lot_no: e.target.value })}
+                      placeholder="เช่น LOT-2026-01"
+                      className="w-full bg-white dark:bg-[#111] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                 </div>
@@ -1202,133 +1335,18 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* MODAL: สร้างห้องแล็บใหม่ (Staff Create Lab) */}
-        {isCreateLabOpen && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-[#0b0d13] border border-slate-200 dark:border-emerald-600/60 rounded-3xl p-6 md:p-8 max-w-xl w-full shadow-2xl space-y-5 animate-in zoom-in-95 duration-200">
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 rounded-xl">
-                    <Building size={20} />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">สร้างห้องปฏิบัติการใหม่</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">สร้างแล็บ/จุดจัดเก็บใหม่ และระบบจะผูกคุณเป็นผู้ดูแลทันที</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsCreateLabOpen(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <form onSubmit={handleCreateLabSubmit} className="space-y-4 text-xs md:text-sm">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">รหัสแล็บ (Lab Code) *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="เช่น LAB-ORG-05"
-                      value={newLabForm.lab_code}
-                      onChange={(e) => setNewLabForm({ ...newLabForm, lab_code: e.target.value.toUpperCase() })}
-                      className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">หมายเลขห้อง (Room No.) *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="เช่น SC-405"
-                      value={newLabForm.room_number}
-                      onChange={(e) => setNewLabForm({ ...newLabForm, room_number: e.target.value })}
-                      className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">ชื่อห้องแล็บ (ภาษาไทย) *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="เช่น ห้องปฏิบัติการเคมีอินทรีย์ขั้นสูง"
-                    value={newLabForm.name_th}
-                    onChange={(e) => setNewLabForm({ ...newLabForm, name_th: e.target.value })}
-                    className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">ชื่อภาษาอังกฤษ (English Name)</label>
-                  <input
-                    type="text"
-                    placeholder="เช่น Advanced Organic Chemistry Lab"
-                    value={newLabForm.name_en}
-                    onChange={(e) => setNewLabForm({ ...newLabForm, name_en: e.target.value })}
-                    className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">อาคาร / สถานที่จัดเก็บ *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="เช่น อาคารวิจัย 1 หรือ คลังเคมีหลัก"
-                      value={newLabForm.building}
-                      onChange={(e) => setNewLabForm({ ...newLabForm, building: e.target.value })}
-                      className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">หน่วยงาน / แผนก (ถ้ามี)</label>
-                    <input
-                      type="text"
-                      placeholder="เช่น ฝ่ายควบคุมคุณภาพ, R&D หรือทั่วไป"
-                      value={newLabForm.department}
-                      onChange={(e) => setNewLabForm({ ...newLabForm, department: e.target.value })}
-                      className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">คำอธิบาย / วัตถุประสงค์ของห้องแล็บ</label>
-                  <textarea
-                    rows={2}
-                    placeholder="ระบุประเภทการทดลองหรือสารเคมีหลัก..."
-                    value={newLabForm.description}
-                    onChange={(e) => setNewLabForm({ ...newLabForm, description: e.target.value })}
-                    className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl p-3 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 resize-none"
-                  ></textarea>
-                </div>
-
-                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsCreateLabOpen(false)}
-                    className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer transition-all"
-                  >
-                    ยกเลิก
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingLab}
-                    className="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold px-6 py-2.5 rounded-xl text-xs transition-all shadow-md shadow-emerald-600/25 flex items-center gap-2 cursor-pointer"
-                  >
-                    {isSavingLab ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-                    สร้างห้องแล็บ
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+        {/* MODAL: สร้างหรือแก้ไขห้องแล็บจากเทมเพลต (Staff / Owner Lab Template Wizard) */}
+        <LabTemplateWizardModal
+          isOpen={isCreateLabOpen}
+          mode={labWizardMode}
+          editingLab={labWizardMode === 'edit' ? activeLab || null : null}
+          defaultOrganization={activeLab?.organization || currentUser?.organization || ''}
+          defaultDepartment={activeLab?.department || currentUser?.department || ''}
+          ownerUserId={currentUser?.role === 'staff' ? currentUser?.id : undefined}
+          existingLabs={allSystemLabs}
+          onClose={() => setIsCreateLabOpen(false)}
+          onCompleted={handleLabWizardCompleted}
+        />
 
         {/* MODAL: เติมของ / ลดของ (Quick Stock Adjustment) */}
         {isStockModalOpen && selectedChemForStock && (

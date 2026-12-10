@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { hybridDB } from '@/lib/supabase';
-import { hashPassword } from '@/lib/multi-lab-engine';
+import { hashPassword, evaluatePasswordStrength } from '@/lib/multi-lab-engine';
 import { KeyRound, User, ShieldCheck, Loader2, AlertCircle, LogOut } from 'lucide-react';
 
 export default function FirstLoginSetupModal() {
@@ -15,6 +15,7 @@ export default function FirstLoginSetupModal() {
 
   const [fullName, setFullName] = useState('');
   const [studentStaffId, setStudentStaffId] = useState('');
+  const [organization, setOrganization] = useState('');
   const [department, setDepartment] = useState('');
   const [phone, setPhone] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -36,6 +37,7 @@ export default function FirstLoginSetupModal() {
         setSessionUser(parsed);
         setFullName(parsed.full_name || '');
         setStudentStaffId(parsed.student_staff_id || '');
+        setOrganization(parsed.organization || '');
         setDepartment(parsed.department || '');
         setPhone(parsed.phone || '');
         setMustSetup(true);
@@ -58,8 +60,9 @@ export default function FirstLoginSetupModal() {
       return;
     }
 
-    if (newPassword.length < 6) {
-      setErrorMsg('รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
+    const strength = evaluatePasswordStrength(newPassword);
+    if (!strength.valid) {
+      setErrorMsg(strength.errorMessage || 'รหัสผ่านใหม่ไม่ผ่านเกณฑ์ความปลอดภัย');
       return;
     }
 
@@ -70,17 +73,19 @@ export default function FirstLoginSetupModal() {
 
     setIsSaving(true);
     try {
-      const salt = `salt_${Date.now()}`;
+      const salt = `salt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const hashed = await hashPassword(newPassword, salt);
 
       await hybridDB.updateUserProfile(sessionUser.id, sessionUser.email, {
         full_name: fullName.trim(),
         student_staff_id: studentStaffId.trim(),
+        organization: organization.trim(),
         department: department.trim() || 'ห้องปฏิบัติการเคมี',
         phone: phone.trim(),
         password_hash: hashed,
         salt,
         must_change_password: false,
+        reset_requested_at: null,
       });
 
       setMustSetup(false);
@@ -158,6 +163,20 @@ export default function FirstLoginSetupModal() {
             </div>
           </div>
 
+          <div>
+            <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+              องค์กร / มหาวิทยาลัย / สถาบัน {sessionUser.role === 'staff' ? '*' : ''}
+            </label>
+            <input
+              type="text"
+              required={sessionUser.role === 'staff'}
+              placeholder="เช่น มหาวิทยาลัยรังสิต (RSU)"
+              value={organization}
+              onChange={e => setOrganization(e.target.value)}
+              className="w-full bg-white dark:bg-[#11141c] border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">สาขาวิชา / หน่วยงาน *</label>
@@ -183,30 +202,35 @@ export default function FirstLoginSetupModal() {
             </div>
           </div>
 
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block font-bold text-emerald-700 dark:text-emerald-400 mb-1">ตั้งรหัสผ่านส่วนตัวใหม่ *</label>
-              <input
-                type="password"
-                required
-                placeholder="อย่างน้อย 6 ตัวอักษร"
-                value={newPassword}
-                onChange={e => setNewPassword(e.target.value)}
-                className="w-full bg-white dark:bg-[#11141c] border border-emerald-300 dark:border-emerald-800 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-              />
-            </div>
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block font-bold text-emerald-700 dark:text-emerald-400 mb-1">ตั้งรหัสผ่านส่วนตัวใหม่ *</label>
+                <input
+                  type="password"
+                  required
+                  placeholder="8+ ตัวอักษร (A-Z, a-z, 0-9)"
+                  value={newPassword}
+                  onChange={e => setNewPassword(e.target.value)}
+                  className="w-full bg-white dark:bg-[#11141c] border border-emerald-300 dark:border-emerald-800 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
 
-            <div>
-              <label className="block font-bold text-emerald-700 dark:text-emerald-400 mb-1">ยืนยันรหัสผ่านใหม่ *</label>
-              <input
-                type="password"
-                required
-                placeholder="กรอกรหัสผ่านใหม่อีกครั้ง"
-                value={confirmPassword}
-                onChange={e => setConfirmPassword(e.target.value)}
-                className="w-full bg-white dark:bg-[#11141c] border border-emerald-300 dark:border-emerald-800 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-              />
+              <div>
+                <label className="block font-bold text-emerald-700 dark:text-emerald-400 mb-1">ยืนยันรหัสผ่านใหม่ *</label>
+                <input
+                  type="password"
+                  required
+                  placeholder="กรอกรหัสผ่านใหม่อีกครั้ง"
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  className="w-full bg-white dark:bg-[#11141c] border border-emerald-300 dark:border-emerald-800 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
             </div>
+            <p className="text-[11px] text-slate-500">
+              เกณฑ์ความปลอดภัย: ความยาวอย่างน้อย 8 ตัวอักษร ประกอบด้วยตัวพิมพ์ใหญ่ (A-Z), ตัวพิมพ์เล็ก (a-z) และตัวเลข (0-9) (เข้ารหัส PBKDF2 100,000 รอบ)
+            </p>
           </div>
 
           <div className="pt-3 flex items-center justify-between gap-3">

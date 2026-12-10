@@ -43,11 +43,13 @@ export default function Home() {
   }, []);
 
   const fetchStats = async (role: string, assignedLabIds: string[]) => {
+    if (role === 'superadmin') {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     const allItems = await hybridDB.getChemicals();
-    const scoped = role === 'superadmin'
-      ? allItems
-      : allItems.filter(c => c.lab_id && assignedLabIds.includes(c.lab_id));
+    const scoped = allItems.filter(c => c.lab_id && assignedLabIds.includes(c.lab_id));
     setStats({
       total: scoped.length,
       highRisk: scoped.filter(c => c.risk_level === 'ความเสี่ยงสูง').length,
@@ -111,7 +113,7 @@ export default function Home() {
 
           {/* Quick Metrics & Visual Widget */}
           <div className="lg:col-span-5 bg-white/90 dark:bg-[#0a0a0a]/90 border border-slate-200 dark:border-slate-800/90 rounded-3xl p-6 md:p-8 shadow-xl dark:shadow-2xl relative backdrop-blur-md">
-            {isLoggedIn ? (
+            {isLoggedIn && userRole !== 'superadmin' ? (
               // Logged-in Members: Real Lab Inventory Stats & Chart
               <>
                 <div className="flex justify-between items-center mb-6">
